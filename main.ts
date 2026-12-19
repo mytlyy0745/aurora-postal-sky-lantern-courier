@@ -39,6 +39,95 @@ const caps: DossierCaps = {
   game_max_bytes: 50331648,
   game_path_max_bytes: 1000,
 };
+// ---- AURORA POSTAL delivery preflight, written for this entry --------------------------
+// The vendored refusal report further down knows the scorer's generic rules, but it has no
+// idea which four moments this particular game is supposed to show a judge. That knowledge
+// lives here instead: the route a lantern parcel takes, in the order a player flies it.
+const LANTERN_ROUTE = [
+  { order: 1, scene: 'flight', moment: 'golden-hour departure over the archipelago' },
+  { order: 2, scene: 'ring', moment: 'threading a golden lantern ring' },
+  { order: 3, scene: 'landing', moment: 'touching down on the island runway' },
+  { order: 4, scene: 'complete', moment: 'delivery complete under the aurora' },
+] as const;
+
+function parcelWeight(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kib = bytes / 1024;
+  return kib < 1024 ? `${kib.toFixed(1)} KiB` : `${(kib / 1024).toFixed(2)} MiB`;
+}
+
+function countGameFiles(dir: string): { files: number; bytes: number } {
+  let files = 0;
+  let bytes = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const child = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      const nested = countGameFiles(child);
+      files += nested.files;
+      bytes += nested.bytes;
+    } else if (entry.isFile()) {
+      files += 1;
+      bytes += lstatSync(child).size;
+    }
+  }
+  return { files, bytes };
+}
+
+/**
+ * Checks that the copied output really tells this game's story before the dossier is built.
+ * Each stop on the lantern route needs exactly one screenshot named `<order>-<scene>` with a
+ * picture extension, holding some bytes and no more than the scorer allows per image. Returns
+ * the list of problems found, empty when the parcel is ready to fly; it never throws, so a
+ * good run keeps its existing behaviour and only gains the summary line printed by the caller.
+ */
+function preflightLanternRoute(dir: string, perImageCap: number): string[] {
+  const problems: string[] = [];
+  const shotsDir = join(dir, 'screenshots');
+  let present: string[] = [];
+  try {
+    present = readdirSync(shotsDir).filter((name) => !name.startsWith('.')).sort();
+  } catch {
+    return [`screenshots/ could not be read, so none of the ${LANTERN_ROUTE.length} lantern-route scenes can be checked`];
+  }
+  for (const stop of LANTERN_ROUTE) {
+    const stem = `${stop.order}-${stop.scene}`;
+    const matches = present.filter((name) => name.replace(/\.[^.]+$/, '') === stem);
+    if (matches.length === 0) {
+      problems.push(`scene ${stop.order} (${stop.scene}: ${stop.moment}) is missing — expected screenshots/${stem}.jpg or .png`);
+      continue;
+    }
+    if (matches.length > 1) {
+      problems.push(`scene ${stop.order} (${stop.scene}) has ${matches.length} files (${matches.join(', ')}); keep exactly one`);
+    }
+    for (const name of matches) {
+      if (!/\.(jpg|jpeg|png)$/i.test(name)) {
+        problems.push(`screenshots/${name} is not a .jpg or .png picture of the ${stop.scene} scene`);
+        continue;
+      }
+      const size = lstatSync(join(shotsDir, name)).size;
+      if (size === 0) problems.push(`screenshots/${name} is empty, so the ${stop.scene} scene would reach the judge as a blank frame`);
+      else if (size > perImageCap) problems.push(`screenshots/${name} weighs ${parcelWeight(size)}, over the ${parcelWeight(perImageCap)} limit for one screenshot`);
+    }
+  }
+  const knownStems = new Set(LANTERN_ROUTE.map((stop) => `${stop.order}-${stop.scene}`));
+  for (const name of present) {
+    if (!knownStems.has(name.replace(/\.[^.]+$/, ''))) {
+      problems.push(`screenshots/${name} is not one of the four lantern-route scenes (${[...knownStems].join(', ')})`);
+    }
+  }
+  return problems;
+}
+
+const routeProblems = preflightLanternRoute(out, caps.screenshots?.max_bytes ?? 262144);
+if (routeProblems.length > 0) {
+  console.error(`AURORA POSTAL preflight: the lantern route is not ready (${routeProblems.length} problem${routeProblems.length === 1 ? '' : 's'}):`);
+  for (const problem of routeProblems) console.error(`  - ${problem}`);
+} else {
+  const cargo = countGameFiles(join(out, 'game'));
+  const stops = LANTERN_ROUTE.map((stop) => stop.scene).join(' -> ');
+  console.log(`AURORA POSTAL delivery: ${LANTERN_ROUTE.length} scenes checked (${stops}), game carries ${cargo.files} files at ${parcelWeight(cargo.bytes)}, dossier next.`);
+}
+
 try {
   writeFileSync(
     join(out, 'dossier.json'),
