@@ -67,16 +67,67 @@ title:'title',
 flight:'flight',
 ring:'ring',
 landing:'landing',
-dusk:'dusk'}
+dusk:'dusk',
+complete:'complete'}
 ;
-if(requestedShot&&shotScenes[requestedShot]){
+/* Screenshot mode is a staged photograph, not a live run: update() checks
+   shotMode first and never runs encounters, completion or crash transitions,
+   so ?shot=landing can no longer auto-finish the route and swap in the
+   ROUTE COMPLETE panel before the capture lands. */
+const shotMode=Boolean(requestedShot&&shotScenes[requestedShot]);
+if(shotMode){
+time=18.4; // fixed phase: birds, beams and glitter start inside the frame
 scene=shotScenes[requestedShot];
 selected=scene==='dusk'?2:scene==='title'?0:1;
 mission=createMission(selected);
-setFlightScene(plane,scene);
-screen=scene==='title'?'title':'flight';
-if(scene==='title')plane.altitude=1550;
-if(scene==='ring'){mission.combo=3;mission.bestCombo=3;mission.score=1800;mission.toast='LANTERN RING  ·  COMBO x2.5  +700';mission.toastTimer=99;mission.ringCount=2;}
+if (scene === 'complete') {
+  scene = 'dusk';
+  selected = 1;
+  mission = createMission(selected);
+  mission.elapsed = 132;
+  mission.deliveries = 4;
+  mission.ringCount = 3;
+  mission.combo = 4; mission.bestCombo = 4;
+  mission.score = 6840; mission.stars = 3;
+  mission.breakdown = { mail: 2000, rings: 2100, landing: 1800, time: 940, style: 0 };
+  mission.complete = true; mission.toast = 'ROUTE COMPLETE  02:12'; mission.toastTimer = 99;
+  setFlightScene(plane, 'dusk');
+  plane.parcel = false; plane.altitude = 300; plane.speed = 54;
+  screen = 'complete';
+} else {
+  setFlightScene(plane,scene);
+  screen=scene==='title'?'title':'flight';
+  mission.complete=false; mission.failed=false;
+  if(scene==='title')plane.altitude=1550;
+  if(scene==='flight'){
+    // Mid-route, not the spawn point: one parcel away, lantern line ahead.
+    mission.elapsed=42; mission.deliveries=1; mission.combo=2; mission.bestCombo=2;
+    mission.score=1480; mission.ringCount=1;
+    plane.bank=-7; plane.fuel=.78;
+  }
+  if(scene==='ring'){
+    mission.elapsed=76; mission.deliveries=2; mission.combo=3; mission.bestCombo=3;
+    mission.score=2860; mission.toast='GOLDEN RING  ·  COMBO x3  +700'; mission.toastTimer=99; mission.ringCount=2;
+    plane.bank=9; plane.fuel=.64;
+  }
+  if(scene==='landing'){
+    // Held on final approach for the whole capture: 300 ft, wings level,
+    // heading 008 aligned with runway 08, every parcel already delivered.
+    // update() freezes this state, so the settlement panel cannot appear.
+    mission.elapsed=148; mission.deliveries=mission.route.deliveries.length; mission.ringCount=3;
+    mission.combo=3; mission.bestCombo=3;
+    mission.score=4920; mission.toast='FINAL APPROACH  ·  DELIVERIES 4/4'; mission.toastTimer=99;
+    plane.autopilot=true; plane.altitude=300; plane.speed=62; plane.throttle=.38;
+    plane.heading=8; plane.bank=0; plane.pitch=-3; plane.verticalSpeed=-2.4;
+    plane.parcel=false; plane.fuel=.41; plane.stall=false; plane.damage=0;
+  }
+  if(scene==='dusk'){
+    mission.elapsed=118; mission.deliveries=2; mission.combo=3; mission.bestCombo=4;
+    mission.score=3960; mission.ringCount=3;
+    mission.toast='AURORA OVER THE FESTIVAL  ·  LAST PARCEL'; mission.toastTimer=99;
+    plane.bank=-6; plane.fuel=.52;
+  }
+}
 }
 function resize(){
 const rect=canvas.getBoundingClientRect();
@@ -115,6 +166,19 @@ screen='flight';
 mission.elapsed=0}
 function update(dt){
 time+=dt;
+if(shotMode){
+/* Deterministic screenshot freeze. The staged state set up above is the
+   whole simulation: no input, no autopilot or flight dynamics, no wind,
+   no updateEncounters, and therefore no landing, completion or crash
+   transition can fire however long the page sits before capture. Only
+   presentation keeps moving — the clock that drives water, beams, aurora
+   and birds, the ambient particles, and the propeller / bob / strobe
+   phases so the aircraft never looks pasted onto the frame. */
+updateParticles(particles,dt);
+plane.propPhase=(plane.propPhase+dt*(5+plane.speed*.2))%(Math.PI*2);
+plane.bobPhase+=dt*2.2;
+plane.strobe=(plane.strobe+dt)%1.6;
+return}
 const controls=readInput(input,width,height);
 if(controls.mute){
 audio.toggle();
@@ -171,7 +235,7 @@ if(event.type==='delivery'||event.type==='landing')audio.deliveryBell();
 if(event.type==='splashdown')audio.warning();
 if(event.type==='landing'&&mission.deliveries>=mission.route.deliveries.length){
 finishMission(mission);
-scene='flight'}
+scene='dusk'}
 }
 if(controls.drop)releaseParcel();
 if(controls.interact&&plane.altitude<180)recoverAtHarbour(plane,physics);

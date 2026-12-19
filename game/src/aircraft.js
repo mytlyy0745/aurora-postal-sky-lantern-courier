@@ -89,7 +89,7 @@ return p}
 export function autoFlight(plane,mission,dt,scene='flight'){
 const t=mission.elapsed;
 plane.autopilot=true;
-plane.bank=Math.sin(t*.25)*18;
+plane.bank=scene==='flight'?(-11+Math.sin(t*.25)*8):scene==='ring'?(8+Math.sin(t*.25)*10):Math.sin(t*.25)*12;
 plane.pitch=Math.sin(t*.18)*1.5;
 plane.heading=(scene==='dusk'?216:scene==='landing'?5:40+Math.sin(t*.12)*7+360)%360;
 plane.throttle=scene==='landing'?.47:.69;
