@@ -1,0 +1,353 @@
+/* Cream-and-crimson twin-float courier, drawn from a low chase camera. */
+import {
+COLORS,
+clamp}
+from './palette.js';
+import {
+drawExhaust}
+from './particles.js';
+export function drawAircraft(ctx,w,h,plane,time,options={
+}
+){
+const scale=Math.min(1.28,h/375),
+cx=w*.5,
+cy=h*.77+Math.sin(plane.bobPhase)*2;
+ctx.save();
+ctx.translate(cx,cy);
+ctx.rotate(-plane.bank*Math.PI/210);
+ctx.scale(scale,scale);
+ctx.translate(0,plane.pitch*1.2);
+drawShadow(ctx);
+drawTailAndWing(ctx,plane);
+drawFuselage(ctx,plane);
+drawCowling(ctx);
+drawCockpit(ctx,time);
+drawFloats(ctx);
+drawRegistration(ctx);
+drawPropeller(ctx,plane,time);
+drawNavigationLights(ctx,plane);
+drawParcel(ctx,plane,time);
+drawExhaust(ctx,-32,2,time);
+ctx.restore()}
+export function drawShadow(ctx){
+ctx.fillStyle='rgba(7,15,31,.2)';
+ctx.beginPath();
+ctx.ellipse(0,65,114,13,0,0,Math.PI*2);
+ctx.fill()}
+export function drawTailAndWing(ctx,plane){
+const flap=plane.bank*.18;
+ctx.fillStyle='#e6d8bd';
+ctx.beginPath();
+ctx.moveTo(-13,8);
+ctx.lineTo(-40,12);
+ctx.lineTo(-53,23);
+ctx.lineTo(-24,25);
+ctx.lineTo(-10,20);
+ctx.closePath();
+ctx.fill();
+ctx.fillStyle='#a9434b';
+ctx.beginPath();
+ctx.moveTo(-39,12);
+ctx.lineTo(-51,22);
+ctx.lineTo(-41,21);
+ctx.closePath();
+ctx.fill();
+ctx.fillStyle='#f4e7cc';
+ctx.beginPath();
+ctx.moveTo(-12,12);
+ctx.lineTo(-139,36+flap);
+ctx.lineTo(-122,47+flap);
+ctx.lineTo(-20,32);
+ctx.lineTo(0,32);
+ctx.lineTo(20,32);
+ctx.lineTo(122,47-flap);
+ctx.lineTo(139,36-flap);
+ctx.lineTo(12,12);
+ctx.closePath();
+ctx.fill();
+ctx.fillStyle='#ab454d';
+ctx.beginPath();
+ctx.moveTo(-124,39+flap);
+ctx.lineTo(-32,25);
+ctx.lineTo(-27,31);
+ctx.lineTo(-119,44+flap);
+ctx.closePath();
+ctx.fill();
+ctx.beginPath();
+ctx.moveTo(124,39-flap);
+ctx.lineTo(32,25);
+ctx.lineTo(27,31);
+ctx.lineTo(119,44-flap);
+ctx.closePath();
+ctx.fill();
+ctx.strokeStyle='rgba(91,80,71,.5)';
+ctx.lineWidth=.8;
+for(const x of[-90,-65,-40,40,65,90]){
+ctx.beginPath();
+ctx.moveTo(x,31+Math.abs(x)*.045);
+ctx.lineTo(x,38+Math.abs(x)*.025);
+ctx.stroke()}
+ctx.fillStyle='#f7e8c8';
+ctx.beginPath();
+ctx.moveTo(-15,-11);
+ctx.lineTo(-59,-22);
+ctx.lineTo(-51,-15);
+ctx.lineTo(0,-5);
+ctx.lineTo(51,-15);
+ctx.lineTo(59,-22);
+ctx.lineTo(15,-11);
+ctx.closePath();
+ctx.fill()}
+export function drawFuselage(ctx,plane){
+ctx.fillStyle='#f7e8c8';
+ctx.beginPath();
+ctx.moveTo(0,-51);
+ctx.quadraticCurveTo(14,-26,17,9);
+ctx.lineTo(9,40);
+ctx.quadraticCurveTo(0,48,-9,40);
+ctx.lineTo(-17,9);
+ctx.quadraticCurveTo(-14,-26,0,-51);
+ctx.fill();
+const red=ctx.createLinearGradient(-15,0,15,0);
+red.addColorStop(0,'#9f3946');
+red.addColorStop(.5,'#c55356');
+red.addColorStop(1,'#8f3544');
+ctx.fillStyle=red;
+ctx.beginPath();
+ctx.moveTo(-9,7);
+ctx.lineTo(-11,35);
+ctx.quadraticCurveTo(0,44,11,35);
+ctx.lineTo(9,7);
+ctx.closePath();
+ctx.fill();
+const side=ctx.createLinearGradient(-17,0,17,0);side.addColorStop(0,'rgba(84,68,65,.48)');side.addColorStop(.28,'rgba(255,255,255,.04)');side.addColorStop(1,'rgba(103,76,70,.38)');ctx.fillStyle=side;ctx.beginPath();ctx.moveTo(-13,-15);ctx.quadraticCurveTo(-16,10,-10,37);ctx.quadraticCurveTo(0,45,10,37);ctx.quadraticCurveTo(16,10,13,-15);ctx.closePath();ctx.fill();
+ctx.fillStyle='rgba(127,95,76,.35)';
+ctx.fillRect(-1,14,2,23);
+ctx.strokeStyle='rgba(113,95,76,.5)';
+ctx.lineWidth=.7;
+for(let y=-14;y<34;y+=8){
+ctx.beginPath();
+ctx.moveTo(-11,y);
+ctx.quadraticCurveTo(0,y+2,11,y);
+ctx.stroke()}
+for(let side of[-1,1])for(let i=0;i<5;i++){
+ctx.fillStyle='#a68d72';
+ctx.beginPath();
+ctx.arc(side*(12-i*.35),-20+i*10,1,0,Math.PI*2);
+ctx.fill()}
+}
+export function drawCowling(ctx){ctx.save();const g=ctx.createLinearGradient(-12,-47,12,-47);g.addColorStop(0,'#927665');g.addColorStop(.35,'#e9d7b9');g.addColorStop(.72,'#bfa98a');g.addColorStop(1,'#685b58');ctx.fillStyle=g;ctx.beginPath();ctx.ellipse(0,-46,13,6,0,0,Math.PI*2);ctx.fill();ctx.strokeStyle='rgba(255,244,215,.7)';ctx.lineWidth=1;ctx.stroke();ctx.restore()}
+export function drawCockpit(ctx,time){
+ctx.save();
+ctx.fillStyle='#34475b';
+ctx.beginPath();
+ctx.ellipse(0,-22,10,14,0,0,Math.PI*2);
+ctx.fill();
+ctx.fillStyle='#f0c79b';
+ctx.beginPath();
+ctx.ellipse(0,-22,5,8,0,0,Math.PI*2);
+ctx.fill();
+ctx.fillStyle='#253d53';
+ctx.beginPath();
+ctx.ellipse(0,-25,4,3,0,0,Math.PI*2);
+ctx.fill();
+const glass=ctx.createLinearGradient(-10,-19,10,-4);
+glass.addColorStop(0,'rgba(107,204,206,.84)');
+glass.addColorStop(.5,'rgba(64,142,165,.56)');
+glass.addColorStop(1,'rgba(255,214,161,.46)');
+ctx.fillStyle=glass;
+ctx.beginPath();
+ctx.moveTo(-11,-17);
+ctx.quadraticCurveTo(-13,-32,0,-35);
+ctx.quadraticCurveTo(13,-32,11,-17);
+ctx.lineTo(8,-10);
+ctx.lineTo(-8,-10);
+ctx.closePath();
+ctx.fill();
+ctx.strokeStyle='rgba(255,240,211,.85)';
+ctx.lineWidth=1.4;
+ctx.stroke();
+drawInstrumentPanel(ctx,time);
+ctx.restore()}
+export function drawInstrumentPanel(ctx,time){
+ctx.fillStyle='#172c3b';
+ctx.fillRect(-9,-8,18,7);
+ctx.fillStyle='rgba(255,191,93,.9)';
+for(let i=0;i<5;i++){
+ctx.fillRect(-7+i*3,-6,1,3);
+ctx.fillStyle=i%2?'#62dfc5':'#ffd077';
+ctx.fillRect(-7+i*3,-4,1,1)}
+ctx.fillStyle='rgba(255,198,104,.3)';
+ctx.shadowColor='#ffbf66';
+ctx.shadowBlur=5;
+ctx.fillRect(-9,-8,18,1);
+ctx.shadowBlur=0}
+export function drawFloats(ctx){
+ctx.save();
+// Twin pontoons sit below the fuselage, with two visible support struts each.
+ctx.strokeStyle='rgba(72,63,59,.9)';
+ctx.lineWidth=2.2;
+ctx.lineCap='round';
+for(const side of[-1,1]){
+ctx.beginPath();
+ctx.moveTo(side*13,25);
+ctx.lineTo(side*42,54);
+ctx.moveTo(side*20,28);
+ctx.lineTo(side*56,64);
+ctx.stroke();
+ctx.strokeStyle='rgba(255,238,204,.65)';
+ctx.lineWidth=.8;
+ctx.beginPath();
+ctx.moveTo(side*14,25);
+ctx.lineTo(side*42,54);
+ctx.moveTo(side*21,28);
+ctx.lineTo(side*56,64);
+ctx.stroke();
+ctx.strokeStyle='rgba(72,63,59,.9)';
+ctx.lineWidth=2.2;
+ctx.fillStyle='#f1e2c7';
+ctx.beginPath();
+ctx.moveTo(side*27,34);
+ctx.lineTo(side*58,50);
+ctx.lineTo(side*74,68);
+ctx.lineTo(side*69,77);
+ctx.lineTo(side*36,70);
+ctx.lineTo(side*25,53);
+ctx.closePath();
+ctx.fill();
+ctx.strokeStyle='rgba(133,113,94,.9)';
+ctx.lineWidth=1;
+ctx.stroke();
+ctx.fillStyle='#b4484d';
+ctx.beginPath();
+ctx.moveTo(side*58,50);
+ctx.lineTo(side*74,68);
+ctx.lineTo(side*69,77);
+ctx.lineTo(side*59,70);
+ctx.closePath();
+ctx.fill();
+ctx.fillStyle='rgba(255,241,207,.9)';
+ctx.fillRect(side*41,56,9,2);
+ctx.fillStyle='rgba(255,250,222,.45)';
+ctx.fillRect(side*50,63,10,1);
+}
+ctx.restore()}
+export function drawRegistration(ctx){
+ctx.save();
+ctx.translate(-115,39);
+ctx.rotate(-.12);
+ctx.fillStyle='#fff0d1';
+ctx.font='bold 7px monospace';
+ctx.fillText('AP-07',0,0);
+ctx.restore();
+ctx.save();
+ctx.translate(96,39);
+ctx.rotate(.12);
+ctx.fillStyle='#fff0d1';
+ctx.font='bold 7px monospace';
+ctx.fillText('AURORA',0,0);
+ctx.restore()}
+export function drawPropeller(ctx,plane,time){
+ctx.save();
+ctx.translate(0,-48);
+// A bright translucent disc and broad blades keep the propeller readable against the nose.
+ctx.fillStyle='rgba(255,226,177,.12)';
+ctx.beginPath();
+ctx.arc(0,0,25,0,Math.PI*2);
+ctx.fill();
+ctx.strokeStyle='rgba(255,239,202,.68)';
+ctx.lineWidth=1.4;
+ctx.beginPath();
+ctx.arc(0,0,23,0,Math.PI*2);
+ctx.stroke();
+ctx.strokeStyle='rgba(166,91,79,.76)';
+ctx.lineWidth=1.8;
+ctx.beginPath();
+ctx.arc(0,0,20,plane.propPhase,plane.propPhase+1.9);
+ctx.stroke();
+ctx.beginPath();
+ctx.arc(0,0,20,plane.propPhase+Math.PI,plane.propPhase+Math.PI+1.9);
+ctx.stroke();
+ctx.rotate(plane.propPhase*.22);
+ctx.fillStyle='rgba(91,66,64,.78)';
+ctx.beginPath();
+ctx.ellipse(0,-18,3.2,12,0,0,Math.PI*2);
+ctx.ellipse(0,18,3.2,12,0,0,Math.PI*2);
+ctx.fill();
+ctx.fillStyle='#d9bd91';
+ctx.beginPath();
+ctx.arc(0,0,3.5,0,Math.PI*2);
+ctx.fill();
+ctx.restore()}
+export function drawNavigationLights(ctx,plane){
+ctx.save();
+ctx.shadowBlur=9;
+ctx.shadowColor='#ff5b58';
+ctx.fillStyle='#ff5655';
+ctx.beginPath();
+ctx.arc(-134,39,3,0,Math.PI*2);
+ctx.fill();
+ctx.shadowColor='#66efc5';
+ctx.fillStyle='#61e4b9';
+ctx.beginPath();
+ctx.arc(134,39,3,0,Math.PI*2);
+ctx.fill();
+if(plane.strobe<.11){
+ctx.shadowColor='#fff1cf';
+ctx.fillStyle='#fff4d8';
+ctx.beginPath();
+ctx.arc(0,-48,3,0,Math.PI*2);
+ctx.fill()}
+ctx.restore()}
+export function drawParcel(ctx,plane,time){
+if(!plane.parcel)return;
+ctx.save();
+ctx.translate(0,68);
+ctx.fillStyle='rgba(20,22,38,.86)';
+ctx.fillRect(-16,-5,32,3);
+ctx.strokeStyle='#796a5b';
+ctx.lineWidth=1.1;
+ctx.beginPath();
+ctx.moveTo(-12,-3);
+ctx.lineTo(-11,6);
+ctx.moveTo(12,-3);
+ctx.lineTo(11,6);
+ctx.stroke();
+ctx.shadowColor='#ffc763';
+ctx.shadowBlur=15+Math.sin(time*5)*4;
+ctx.fillStyle='#e8ae59';
+ctx.fillRect(-12,5,24,18);
+ctx.shadowBlur=0;
+ctx.strokeStyle='#ffe3a5';
+ctx.strokeRect(-12,5,24,18);
+ctx.fillStyle='#fff0c7';
+ctx.beginPath();
+ctx.arc(0,14,3.5,0,Math.PI*2);
+ctx.fill();
+ctx.fillStyle='#a4484a';
+ctx.fillRect(-1,4,2,19);
+ctx.restore()}
+export function aircraftScale(height){
+return height/480}
+export function aircraftSilhouette(ctx,scale=1){
+ctx.save();
+ctx.scale(scale,scale);
+ctx.fillStyle='#f3e4c8';
+ctx.beginPath();
+ctx.moveTo(0,-48);
+ctx.lineTo(12,12);
+ctx.lineTo(135,39);
+ctx.lineTo(125,49);
+ctx.lineTo(15,32);
+ctx.lineTo(9,45);
+ctx.lineTo(42,57);
+ctx.lineTo(0,50);
+ctx.lineTo(-42,57);
+ctx.lineTo(-9,45);
+ctx.lineTo(-15,32);
+ctx.lineTo(-125,49);
+ctx.lineTo(-135,39);
+ctx.lineTo(-12,12);
+ctx.closePath();
+ctx.fill();
+ctx.restore()}
