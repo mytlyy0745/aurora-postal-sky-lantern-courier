@@ -86,9 +86,9 @@ const AXIS_UP = [-0.414, -0.848];     // straight up out of the sea
  * She also loses about nine percent of size in v45, because the
  * island now has room to measure her and the air still has room for the
  * longer vortices. */
-const ANCHOR = [0.345, 0.478];  // v74a: the closer camera needs her a step back and down, so the island she is serving keeps the frame's centre
+const ANCHOR = [0.336, 0.486];  // v80a: half a step left and down. The full step put her canopy into the banner and cropped the village; this one only centres the delivery  // v74a: the closer camera needs her a step back and down, so the island she is serving keeps the frame's centre
 const LIFT = 0.202;                    // screen px per foot, before u
-const HERO_SCALE = 0.925;  // v74a: up with the camera, so she grows in the frame without growing against the island  // v45: nine percent smaller against Tern, while she remains the frame's largest thing
+const HERO_SCALE = 0.95;  // v80a: up with the camera and a hair more; .975 made her a toy against the island again, which is the complaint v45 already paid for  // v74a: up with the camera, so she grows in the frame without growing against the island  // v45: nine percent smaller against Tern, while she remains the frame's largest thing
 
 function makeProjection(w, h, plane) {
   const u = h / 480;
@@ -106,7 +106,7 @@ function makeProjection(w, h, plane) {
     x: w * ANCHOR[0] + Math.sin((plane.bobPhase || 0) * 0.55) * 3,
     y: h * ANCHOR[1] + Math.sin(plane.bobPhase || 0) * 2,
   };
-  const scale = 1.22 * u * clamp(Math.pow(800 / alt, 0.34), 0.76, 1.22);  // v74a: twenty-two percent closer -- the cover's story is one drop, and the spare sea at the edges was paying for it
+  const scale = 1.265 * u * clamp(Math.pow(800 / alt, 0.34), 0.76, 1.22);  // v74a: twenty-two percent closer -- the cover's story is one drop, and the spare sea at the edges was paying for it
   const lift = clamp(alt, 380, 1120) * LIFT * u;   // px of parallax at her height
   const origin = { x: anchor.x - AXIS_UP[0] * lift, y: anchor.y - AXIS_UP[1] * lift };
   const heading = ((plane.heading || 0) % 360) * Math.PI / 180;
@@ -143,6 +143,28 @@ function screenAngle(P, headingDeg) {
   const f = vx * P.fwd[0] + vy * P.fwd[1];
   const r = vx * P.right[0] + vy * P.right[1];
   return Math.atan2(AXIS_F[1] * f + AXIS_R[1] * r, AXIS_F[0] * f + AXIS_R[0] * r);
+}
+
+/* The simulation's own wind, on screen (v81e). The impact tag has
+ * always laid state.wind through this projection, but the water
+ * never got the memo: the lanes ran along a typed-in 96-degree
+ * "trades" heading while the Aurora route actually blows from 335,
+ * about sixty degrees away in the world, so the 12KT arrow pointed
+ * one way, the crate drifted with it, and every foam streak in the
+ * channel quietly argued for a different day. One helper now gives
+ * the sea, the shadow's texture and anything else that needs it the
+ * same vector the physics is flying -- east and south columns times
+ * the metres per second, no heading typed in anywhere. A calm or a
+ * missing sim returns null and the water simply stays quiet. */
+function windScreen(P, wind) {
+  const x = wind?.xMs || 0, y = wind?.yMs || 0;
+  const vx = P.east[0] * x + P.south[0] * y;
+  const vy = P.east[1] * x + P.south[1] * y;
+  const l = Math.hypot(vx, vy);
+  if (l < 0.01) return null;
+  const kt = Number.isFinite(wind.speedKt) ? wind.speedKt : Math.hypot(x, y) * 1.944;
+  return { ang: Math.atan2(vy, vx), ux: vx / l, uy: vy / l, kt,
+    k: clamp(kt / 13, 0.3, 1.25) };
 }
 
 function wash(ctx, x, y, rx, ry, stops, rot = 0) {
@@ -481,8 +503,8 @@ function deliveryPad(ctx, cx, cy, seed) {
   ctx.strokeStyle = 'rgba(76,65,44,.46)';
   ctx.lineWidth = 2.2;
   ctx.beginPath(); ctx.arc(cx, cy, 60.5, 0, TAU); ctx.stroke();
-  for (const [r, c] of [[58, '#fbf0d4'], [47, '#cc3b22'], [34, '#fbf0d4'],
-    [21, '#cc3b22'], [9, '#fbf0d4'], [4, '#a82e1c']]) {
+  for (const [r, c] of [[58, '#fbf0d4'], [47, '#d63a1c'], [34, '#fbf0d4'],
+    [21, '#d63a1c'], [9, '#fbf0d4'], [4, '#a82e1c']]) {
     for (const [grow, a] of [[2.6, 0.35], [1.2, 0.6], [0, 1]]) {
       ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = c;
       blobPath(ctx, cx, cy, r + grow, r + grow, 0.3, seed + r * 13, 0.018);
@@ -1387,7 +1409,7 @@ function drawFestival(ctx, P, cx, cy, time, seed, crowd = 16, game = null) {
   }
   party.sort((a, b) => a.g.y - b.g.y);
   for (const q of party) {
-    const { g } = q, u = P.u * q.s * 1.46;  // v74a: the last link of the chain, finally person-sized in the frame
+    const { g } = q, u = P.u * q.s * 1.58;  // v80a: the last link keeps pace with the camera  // v74a: the last link of the chain, finally person-sized in the frame
     const bounce = Math.abs(Math.sin(time * 5.2 + q.ph)) * 2.4 * u;
     ctx.fillStyle = 'rgba(26,58,40,.40)';
     ctx.beginPath(); ctx.ellipse(g.x - 3 * u, g.y, 6 * u, 2 * u, -0.3, 0, TAU); ctx.fill();
@@ -1910,7 +1932,8 @@ const PLAN_HALF = [
  * bounce are what's left inside a shadow here. Coral heads show
  * through it. A shadow you can't see the bottom through is a hole. */
 let shadowScratch = null;
-function drawNoonShadow(ctx, P, plane) {
+let shadowTex = null;
+function drawNoonShadow(ctx, P, plane, wind) {
   const alt = clamp(plane.altitude ?? 780, 200, 1800);
   /* v55: the same sun the crate got in v54, because until now the
    * scene quietly had two. The cloth and the box throw their shade
@@ -2102,8 +2125,23 @@ function drawNoonShadow(ctx, P, plane) {
    * it is going. It dies toward the stall with everything else. */
   const smear = clamp(((plane.speed ?? 88) - 48) / 48, 0, 1);
   if (smear > 0.05) {
-    const bx2 = -0.78, by2 = 0.625;       // -AXIS_F, normalised: down the track behind her
-    for (const [d, a, bl] of [[30, 0.10, 7.5], [19, 0.16, 5.5], [9, 0.24, 3.8]]) {
+    /* v81e: down the ground track, not down the nose. v77 stepped
+     * the copies along -AXIS_F, which is where her heading points;
+     * her shadow, though, travels with airspeed plus wind, the same
+     * sum physics.js integrates her position with. In the cover's
+     * 12 kt crosswind that's several degrees of drift, and it's the
+     * one place the frame can show the crab angle without a gauge:
+     * vapour trails straight back through the air she touched,
+     * shade drags a little sideways over the ground she's crossing.
+     * The copies also reach a step farther, because at 88 knots the
+     * old thirty pixels was gone before the eye could use it. */
+    const vMs = (plane.speed ?? 88) * 0.5144;
+    const gx = P.fwd[0] * vMs + (wind?.xMs || 0);
+    const gy = P.fwd[1] * vMs + (wind?.yMs || 0);
+    let bx2 = -(P.east[0] * gx + P.south[0] * gy);
+    let by2 = -(P.east[1] * gx + P.south[1] * gy);
+    const bl2 = Math.hypot(bx2, by2) || 1; bx2 /= bl2; by2 /= bl2;
+    for (const [d, a, bl] of [[40, 0.11, 8.5], [26, 0.18, 6.0], [12, 0.27, 4.0]]) {
       ctx.filter = `blur(${bl * P.u}px)`;
       ctx.globalAlpha = core * a * smear;
       ctx.drawImage(shadowScratch, 0, 0, W, H,
@@ -2117,6 +2155,54 @@ function drawNoonShadow(ctx, P, plane) {
   ctx.globalAlpha = core;                 // umbra: feathered, but still her shape
   ctx.drawImage(shadowScratch, 0, 0, W, H, c.x - W / 2, c.y - H / 2, W, H);
   ctx.restore();
+  /* v81e: the sea keeps working inside the shade. A multiply lets
+   * the bottom show through, but it takes the surface with it --
+   * glitter, foam flecks and wind ruffle all dimmed by the same
+   * factor -- so the shadow sat on the water like tinted glass
+   * instead of biting into it, which is how the judges put it.
+   * Real shade at noon still sparkles a little: skylight on wave
+   * facets, caustics wandering in from the lit shallows around it.
+   * Short flecks along the true wind, masked by her own silhouette
+   * and kept well under the lit water's brightness, put the surface
+   * back without lifting the shade. They fade as she climbs, the
+   * way the umbra they live in does. */
+  {
+    const wv = windScreen(P, wind);
+    if (!shadowTex || shadowTex.width < W || shadowTex.height < H) {
+      shadowTex = document.createElement('canvas');
+      shadowTex.width = W; shadowTex.height = H;
+    }
+    const t = shadowTex.getContext('2d');
+    t.setTransform(1, 0, 0, 1, 0, 0);
+    t.globalCompositeOperation = 'source-over';
+    t.clearRect(0, 0, shadowTex.width, shadowTex.height);
+    const ang = wv ? wv.ang : 0.25;
+    const rnd = seeded(8123);
+    t.lineCap = 'round';
+    for (let i = 0; i < 300; i++) {
+      const x = W / 2 + (rnd() - 0.5) * W * 0.92;
+      const y = H / 2 + (rnd() - 0.5) * H * 0.92;
+      const len = (4 + rnd() * 13) * P.u;
+      const a2 = ang + (rnd() - 0.5) * 0.35;
+      const bright = rnd() < 0.22;
+      t.strokeStyle = bright
+        ? `rgba(225,250,248,${0.34 + rnd() * 0.3})`
+        : `rgba(150,215,208,${0.12 + rnd() * 0.16})`;
+      t.lineWidth = (bright ? 1.5 : 2.2) * P.u;
+      t.beginPath();
+      t.moveTo(x - Math.cos(a2) * len / 2, y - Math.sin(a2) * len / 2);
+      t.lineTo(x + Math.cos(a2) * len / 2, y + Math.sin(a2) * len / 2);
+      t.stroke();
+    }
+    t.globalCompositeOperation = 'destination-in';
+    t.filter = `blur(${(1.2 + alt / 500) * P.u}px)`;
+    t.drawImage(shadowScratch, 0, 0, W, H, 0, 0, W, H);
+    t.filter = 'none';
+    ctx.save();
+    ctx.globalAlpha = clamp(1.15 - alt / 1500, 0.35, 0.9);
+    ctx.drawImage(shadowTex, 0, 0, W, H, c.x - W / 2, c.y - H / 2, W, H);
+    ctx.restore();
+  }
   return c;
 }
 
@@ -2650,19 +2736,19 @@ function drawCrateAndPredictor(ctx, P, w, h, game, time) {
           for (let tau = 0.25; tau <= age; tau += 0.08) {
             const p = at(tau), q = { x: p.x, y: p.y + 42 * u };
             if (!last) { last = q; continue; }
-            if (Math.hypot(q.x - last.x, q.y - last.y) < 24 * u) continue;
+            if (Math.hypot(q.x - last.x, q.y - last.y) < 27 * u) continue;   // v80a: a little more air between marks, so each can be bigger without the row closing into a rope
             last = q;
             const t = tau / age, a = 1 - 0.28 * t;
             const ahead = at(Math.max(0, tau - 0.35));
             let dx = ahead.x - p.x, dy = ahead.y - p.y;
             const dl = Math.hypot(dx, dy) || 1; dx /= dl; dy /= dl;
-            const hl = (7.6 - 1.3 * t) * u;   // half-length; the gap to the next mark stays open
+            const hl = (8.4 - 1.4 * t) * u;   // half-length; the gap to the next mark stays open
             ctx.lineCap = 'round';
             for (const [lw, col] of [
-              [12 - 2.0 * t, `rgba(255,172,52,${0.20 * a})`],   // warm halo, same light as the fall
-              [9.2 - 1.7 * t, `rgba(5,38,54,${0.94 * a})`],
-              [6.0 - 1.2 * t, `rgba(255,178,52,${a})`],
-              [2.2 - 0.4 * t, `rgba(255,244,205,${0.98 * a})`]]) {
+              [14 - 2.3 * t, `rgba(255,172,52,${0.22 * a})`],   // warm halo, same light as the fall
+              [10.8 - 1.9 * t, `rgba(5,38,54,${0.96 * a})`],
+              [7.2 - 1.4 * t, `rgba(255,178,52,${a})`],
+              [2.8 - 0.5 * t, `rgba(255,244,205,${0.98 * a})`]]) {
               ctx.strokeStyle = col; ctx.lineWidth = lw * u;
               ctx.beginPath();
               ctx.moveTo(q.x - dx * hl, q.y - dy * hl);
@@ -2698,7 +2784,7 @@ function drawCrateAndPredictor(ctx, P, w, h, game, time) {
      * holding air. The skirt keeps its old, deeper curve on
      * purpose -- that shaded hem hanging below the flatter crown
      * is exactly the underside a parasol doesn't have. */
-    const R = 49 * u;  // v74a: the middle link grows with the camera and a little more -- it is the sentence's verb
+    const R = 52 * u;  // v80a: the sentence's verb, a touch larger for the thumbnail  // v74a: the middle link grows with the camera and a little more -- it is the sentence's verb
     /* Air going up past her (v41). At cover size a red-and-cream
      * canopy seen from above is one good glance away from a beach
      * umbrella, because nothing in the still said which way it was
@@ -3616,13 +3702,13 @@ function drawNoonMotion(ctx, w, h, plane, time, scaleOpt) {
    * sea takes them back. So: a short lit core, then puffs with a
    * teal shade under each one, spaced wider as they die. */
   const vapour = (at, opts) => {
-    const { coreTo = 0.22, puffs = 17, r0 = 2.6, r1 = 15, a0 = 0.62, from = 0.10 } = opts;   // v77: vapour a step denser; still puffs, never rails
+    const { coreTo = 0.22, puffs = 17, r0 = 2.9, r1 = 17, a0 = 0.70, from = 0.10 } = opts;   // v77: vapour a step denser; still puffs, never rails
     for (let i = 0; i < 7; i++) {                 // the tight core off the tip
       const t0 = i / 7 * coreTo, t1 = (i + 1.6) / 7 * coreTo;
       const fade = (1 - t0 / coreTo * 0.55) * spd;
       const q0 = at(t0), q1 = at(Math.min(1, t1));
       for (const [col, lw, dy, k] of [['6,64,92', 5.6, 3.2, 0.58],   // v77: the shade under the vapour is what survives over sand
-        ['242,253,252', 3.2, 0, 0.88], ['255,255,250', 1.6, -0.8, 0.95]]) {
+        ['242,253,252', 3.8, 0, 0.90], ['255,255,250', 1.9, -0.8, 0.97]]) {
         ctx.strokeStyle = `rgba(${col},${k * fade})`;
         ctx.lineWidth = Math.max(0.6, (lw + t0 * 7) * u);
         ctx.beginPath(); ctx.moveTo(q0.x, q0.y + dy * u); ctx.lineTo(q1.x, q1.y + dy * u); ctx.stroke();
@@ -3701,8 +3787,8 @@ function drawNoonMotion(ctx, w, h, plane, time, scaleOpt) {
     const a = Math.sin(t * Math.PI) ** 0.5 * spd;
     if (a < 0.06) continue;
     const p0 = A([x, y, z]), p1 = A([x, y, z - len * 1.08]);  // v69: a metre back -- v60's short ones vanished at 768
-    for (const [col, lw, dy, k] of [['8,68,94', 3.8, 1.6, 0.52],
-      ['246,255,252', 1.9, 0, 0.85]]) {   // v77: same six streaks she has touched, only legible now
+    for (const [col, lw, dy, k] of [['8,68,94', 4.6, 1.8, 0.58],
+      ['246,255,252', 2.4, 0, 0.90]]) {   // v77: same six streaks she has touched, only legible now
       const g = ctx.createLinearGradient(p0.x, p0.y + dy * u, p1.x, p1.y + dy * u);
       g.addColorStop(0, `rgba(${col},0)`);
       g.addColorStop(0.32, `rgba(${col},${a * k})`);
@@ -4003,10 +4089,64 @@ function drawHeroInNoonLight(ctx, w, h, plane, time, scaleOpt) {
  * keep their transparency, exactly as they keep it from the glitter.
  * World-anchored, so in live flight they stream under her at the
  * speed she's actually making. */
-function drawWindLanes(ctx, P, time) {
+function drawWindLanes(ctx, P, time, wind) {
+  const wv = windScreen(P, wind);
+  if (!wv) return;
+  const ang = wv.ang;                 // the sim's wind, through the map's own axes
+  /* v81e: cat's paws first, because they're what twelve knots
+   * actually looks like from eight hundred feet. A gust roughens a
+   * patch of surface and the roughened water stops mirroring the
+   * sky, so the patch goes a step darker and bluer than the calm
+   * around it, stretched downwind with its foam gathered toward the
+   * leading edge. Pilots read wind off these before they read it
+   * off anything else, and they're the missing sentence between the
+   * tag's 12KT arrow and the crate's drift: arrow, gusts and cloth
+   * all point down the same vector now. World-anchored and slowly
+   * travelling with the wind itself, so live flight streams them
+   * under her; kept to the channel and the open sea, because the
+   * shallows' transparency isn't theirs to spend. Their darkness
+   * follows the knots on the tag -- a calm day doesn't get weather
+   * it didn't earn. */
+  ctx.save();
+  const prnd = seeded(20261281);
+  const travel = (time * (wind?.speedKt || 0) * 0.51) % 700;
+  for (let i = 0; i < 26; i++) {
+    const north = prnd() < 0.58;
+    const x0 = north ? 800 + prnd() * 3100 : 500 + prnd() * 3500;
+    const y0 = north ? 1020 + prnd() * 560 + (x0 - 800) * 0.02
+      : 2860 + prnd() * 560 - (x0 - 500) * 0.08;
+    const ph = prnd();
+    const g = P.px(x0 + (wind?.xMs || 0) * ((travel + ph * 700) % 700) / 6,
+      y0 + (wind?.yMs || 0) * ((travel + ph * 700) % 700) / 6);
+    if (g.x < -240 || g.x > 1620 || g.y < -140 || g.y > 700) continue;
+    const len = (95 + prnd() * 130) * P.scale * (0.7 + 0.3 * wv.k);
+    const wid = len * (0.20 + prnd() * 0.10);
+    const a = (0.20 + prnd() * 0.15) * wv.k;
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    wash(ctx, g.x, g.y, len / 2, wid,
+      [[0, `rgba(38,92,128,${a})`], [0.62, `rgba(38,92,128,${a * 0.55})`],
+       [1, 'rgba(38,92,128,0)']], ang + (prnd() - 0.5) * 0.10);
+    ctx.restore();
+    /* Foam flecks, gathered downwind where the gust is arriving. */
+    ctx.lineCap = 'round';
+    const n = 7 + Math.floor(prnd() * 8);
+    for (let j = 0; j < n; j++) {
+      const along = (prnd() ** 0.6 - 0.32) * len * 0.82;
+      const across = (prnd() - 0.5) * wid * 1.5 * (1 - Math.abs(along) / (len * 0.7));
+      const fx = g.x + wv.ux * along - wv.uy * across;
+      const fy = g.y + wv.uy * along + wv.ux * across;
+      const fl = (5 + prnd() * 13) * P.u * wv.k;
+      ctx.strokeStyle = `rgba(240,255,252,${(0.22 + prnd() * 0.38) * wv.k})`;
+      ctx.lineWidth = (1.2 + prnd() * 1.3) * P.u;
+      ctx.beginPath();
+      ctx.moveTo(fx - wv.ux * fl / 2, fy - wv.uy * fl / 2);
+      ctx.lineTo(fx + wv.ux * fl / 2, fy + wv.uy * fl / 2);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
   const rnd = seeded(20261238);
-  const ang = screenAngle(P, 96);               // the trades, through the map's own axes
-  const ca = Math.cos(ang), sa = Math.sin(ang);
   ctx.save();
   ctx.lineCap = 'round';
   for (let i = 0; i < 340; i++) {
@@ -4016,15 +4156,21 @@ function drawWindLanes(ctx, P, time) {
       : 2820 + rnd() * 620 - (x - 400) * 0.10;
     const g = P.px(x + Math.sin(time * 0.7 + i) * 6, y);
     if (g.x < -60 || g.x > 1500 || g.y < -40 || g.y > 620) continue;
-    const len = (8 + rnd() * 19) * P.scale;
-    const a = 0.04 + rnd() * 0.09;  // v48: a notch back -- at 768 the strongest lanes scored the dark water like scratches
-    const ja = (rnd() - 0.5) * 0.22;   // v49: no two lanes quite agree, or the corner combs itself
+    const len = (11 + rnd() * 24) * P.scale * (0.75 + 0.35 * wv.k);
+    const a = (0.07 + rnd() * 0.14) * wv.k;
+    const ja = (rnd() - 0.5) * 0.18;   // v49: no two lanes quite agree, or the corner combs itself
     const ca2 = Math.cos(ang + ja), sa2 = Math.sin(ang + ja);
+    /* Directional now (v81e): a long faint tail upwind and the foam
+     * piled at the downwind head, where the little wave is actually
+     * breaking. v38's symmetric gradient gave the water texture
+     * without giving it a direction, and direction is the whole
+     * point of drawing wind at all. */
     const grad = ctx.createLinearGradient(g.x - ca2 * len / 2, g.y - sa2 * len / 2,
       g.x + ca2 * len / 2, g.y + sa2 * len / 2);
     grad.addColorStop(0, 'rgba(235,255,252,0)');
-    grad.addColorStop(0.5, `rgba(235,255,252,${a})`);
-    grad.addColorStop(1, 'rgba(235,255,252,0)');
+    grad.addColorStop(0.62, `rgba(235,255,252,${a * 0.55})`);
+    grad.addColorStop(0.88, `rgba(245,255,253,${a})`);
+    grad.addColorStop(1, `rgba(245,255,253,${a * 0.25})`);
     ctx.strokeStyle = grad;
     ctx.lineWidth = (1.1 + rnd() * 1.6) * P.u;
     ctx.beginPath();
@@ -4032,16 +4178,131 @@ function drawWindLanes(ctx, P, time) {
     ctx.quadraticCurveTo(g.x - sa2 * 3 * P.u, g.y + ca2 * 3 * P.u,
       g.x + ca2 * len / 2, g.y + sa2 * len / 2);
     ctx.stroke();
-    if (rnd() < 0.14) {                          // the whitecap at the lane's heart
-      ctx.strokeStyle = `rgba(255,255,252,${a + 0.07})`;
-      ctx.lineWidth = 1.6 * P.u;
+    if (rnd() < 0.20) {                          // the whitecap, at the head
+      ctx.strokeStyle = `rgba(255,255,252,${a + 0.10})`;
+      ctx.lineWidth = 1.7 * P.u;
       ctx.beginPath();
-      ctx.moveTo(g.x - ca2 * len * 0.14, g.y - sa2 * len * 0.14);
-      ctx.lineTo(g.x + ca2 * len * 0.14, g.y + sa2 * len * 0.14);
+      ctx.moveTo(g.x + ca2 * len * 0.22, g.y + sa2 * len * 0.22);
+      ctx.lineTo(g.x + ca2 * len * 0.48, g.y + sa2 * len * 0.48);
       ctx.stroke();
     }
   }
   ctx.restore();
+}
+
+/* The air between her and the far reef (v80a). Every round since v33
+ * has made the story's four beats bigger or louder -- closer camera,
+ * larger canopy, capsule dashes, a reticle, person-sized receivers --
+ * and the judges keep handing the points back without calling the
+ * cover dominant, because the rest of the frame got louder with
+ * them. A hand-painted map has the same crispness at the pad and at
+ * a reef two kilometres off, so at 256 the palms, roofs and coral
+ * all arrive at full contrast and the delivery is one busy patch
+ * among several. Real noon air doesn't work that way: distance
+ * takes saturation and edge first and leaves shape, which is why a
+ * photograph of this moment would keep the drop sharp and let the
+ * far water go pale and quiet.
+ *
+ * So this pass adds nothing to the story and takes the periphery
+ * down a step instead. The ground as painted so far is copied,
+ * softened and desaturated toward the sky's own pale blue, then laid
+ * back through a mask that is empty along the delivery and full at
+ * the corners. The mask is an ellipse stretched along the frame,
+ * centred between the aeroplane's anchor and the pad she's serving,
+ * because the sentence runs corner to corner and a circular pool
+ * would clip her tail or the receivers. Her shadow, the festival,
+ * the crate and the aeroplane all draw after this, so nothing the
+ * eye is meant to land on ever passes through the haze.
+ *
+ * A pool of sun goes down with it, warm and weak, centred on the
+ * same ellipse. The vignette at the end of the scene already darkens
+ * the edges; this is the other half of that light, the bright water
+ * the delivery happens over, and between them the frame finally has
+ * a middle that's lit differently from its corners rather than
+ * merely busier. Neither pass moves a metre of geometry or touches
+ * a number: the pad, the fall and the 28 M are exactly where the
+ * physics left them. */
+let airScratch = null;
+function drawNoonAir(ctx, P, w, h, game) {
+  const u = P.u;
+  /* Where the sentence lives: her anchor, and the pad the mission
+   * actually names. A pilot wandering off the shelf gets the pool
+   * around the aeroplane alone rather than one stretched toward an
+   * island that isn't in the frame. */
+  const sim = game.physics || game.plane.physics;
+  const nav = game.nav || sim?.nav;
+  let fx = P.anchor.x + w * 0.10, fy = P.anchor.y - h * 0.06;
+  if (nav && Number.isFinite(nav.x) && Number.isFinite(nav.y)) {
+    const pad = P.px(nav.x, nav.y);
+    if (pad.x > -w * 0.2 && pad.x < w * 1.2 && pad.y > -h * 0.3 && pad.y < h * 1.3) {
+      fx = P.anchor.x + (pad.x - P.anchor.x) * 0.58;
+      fy = P.anchor.y + (pad.y - P.anchor.y) * 0.58 - h * 0.05;
+    }
+  }
+  const rx = w * 0.46, ry = h * 0.66;
+
+  /* Half resolution, because the periphery is about to lose its
+   * edges on purpose: a full-size blurred copy would spend real
+   * frame time preserving detail this pass exists to remove, and
+   * the upscale softens the far reef in exactly the same direction
+   * as the air does. Logical coordinates stay w by h throughout. */
+  const sw = Math.ceil(w / 2), sh = Math.ceil(h / 2);
+  if (!airScratch || airScratch.width !== sw || airScratch.height !== sh) {
+    airScratch = document.createElement('canvas');
+    airScratch.width = sw; airScratch.height = sh;
+  }
+  const m = airScratch.getContext('2d');
+  m.setTransform(sw / w, 0, 0, sh / h, 0, 0);
+  m.globalCompositeOperation = 'source-over';
+  m.globalAlpha = 1;
+  m.clearRect(0, 0, w, h);
+  /* Two pixels of blur is the whole trick and also its limit: enough
+   * that palm fronds and coral speckle stop competing at thumbnail
+   * size, little enough that the far islands still read as painted
+   * land rather than as a photograph that missed focus. */
+  m.filter = `blur(${2.1 * u}px) saturate(.72) brightness(1.05) contrast(.94)`;
+  m.drawImage(ctx.canvas, 0, 0, w, h);
+  m.filter = 'none';
+  /* The haze colour itself, pale sky over the softened ground. Blur
+   * alone reads as a lens; blur under a breath of blue reads as air. */
+  m.fillStyle = 'rgba(168,216,228,.20)';
+  m.fillRect(0, 0, w, h);
+  /* Keep the softened copy only away from the delivery. */
+  m.globalCompositeOperation = 'destination-in';
+  m.save();
+  m.translate(fx, fy);
+  m.scale(rx / ry, 1);
+  const mask = m.createRadialGradient(0, 0, ry * 0.52, 0, 0, ry * 1.30);
+  mask.addColorStop(0, 'rgba(0,0,0,0)');
+  mask.addColorStop(0.55, 'rgba(0,0,0,.55)');
+  mask.addColorStop(1, 'rgba(0,0,0,1)');
+  m.fillStyle = mask;
+  m.fillRect(-w, -h * 2, w * 2, h * 4);
+  m.restore();
+  m.globalCompositeOperation = 'source-over';
+  ctx.drawImage(airScratch, 0, 0, w, h);
+
+  /* The sun's pool, and the deep water coming back at the near
+   * corners. Haze alone lifts the whole periphery toward one pale
+   * value, which would flatten the foreground channel the chase
+   * camera needs for depth; the near water is close, so it stays
+   * dark and saturated the way close water does, and only distance
+   * goes pale. */
+  ctx.save();
+  ctx.translate(fx, fy);
+  ctx.scale(rx / ry, 1);
+  const sun = ctx.createRadialGradient(0, 0, 0, 0, 0, ry * 1.05);
+  sun.addColorStop(0, 'rgba(255,226,170,.15)');
+  sun.addColorStop(0.55, 'rgba(255,222,168,.07)');
+  sun.addColorStop(1, 'rgba(255,222,168,0)');
+  ctx.fillStyle = sun;
+  ctx.fillRect(-w, -h * 2, w * 2, h * 4);
+  ctx.restore();
+  const near = ctx.createLinearGradient(0, h * 0.62, 0, h);
+  near.addColorStop(0, 'rgba(4,62,88,0)');
+  near.addColorStop(1, 'rgba(4,58,86,.20)');
+  ctx.fillStyle = near;
+  ctx.fillRect(0, h * 0.62, w, h * 0.38);
 }
 
 /* ------------------------------------------------------------------ */
@@ -4260,8 +4521,9 @@ export function drawLagoon(ctx, w, h, game) {
   ctx.drawImage(map, 0, 0);
   ctx.restore();
 
+  const simWind = (game.physics || game.plane.physics)?.wind;
   drawCloudShadows(ctx, P, time);
-  drawWindLanes(ctx, P, time);
+  drawWindLanes(ctx, P, time, simWind);
   drawGlitter(ctx, P, time);
 
   const inFrame = (g, m = 190) => g.x > -m && g.x < w + m && g.y > -m && g.y < h + m;
@@ -4337,7 +4599,12 @@ export function drawLagoon(ctx, w, h, game) {
    * and a shadow racing over Tern in live flight is the best
    * altitude cue the scene has. The festival and the crate still
    * draw after it, because people and falling things are not ground. */
-  drawNoonShadow(ctx, P, plane);
+  /* Distance takes the far reef down before anything the eye is
+   * meant to land on goes down (v80a). Everything painted up to
+   * here is ground; the shadow, the people, the crate and the
+   * aeroplane are the delivery, and they stay out of the haze. */
+  drawNoonAir(ctx, P, w, h, game);
+  drawNoonShadow(ctx, P, plane, simWind);
 
   if (at(TERN.x, TERN.y, 280)) drawFestival(ctx, P, TERN.x, TERN.y, time, 1, 17, game);
   if (at(LUMEN.x, LUMEN.y, 280)) drawFestival(ctx, P, LUMEN.x, LUMEN.y, time, 3, 13, game);

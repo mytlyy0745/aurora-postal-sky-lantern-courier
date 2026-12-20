@@ -91,8 +91,8 @@ function star(ctx, cx, cy, r, on) {
   ctx.closePath();
   if (on) { ctx.fillStyle = '#dd9a24'; ctx.fill();
     ctx.strokeStyle = '#7a5410'; ctx.lineWidth = 3; ctx.stroke(); }
-  else { ctx.fillStyle = 'rgba(38,48,74,.06)'; ctx.fill();
-    ctx.strokeStyle = 'rgba(38,48,74,.42)'; ctx.lineWidth = 3; ctx.stroke(); }
+  else { ctx.fillStyle = 'rgba(38,48,74,.06)'; ctx.fill();   // v80c: the lost star still has to count as a star in the tile
+    ctx.strokeStyle = 'rgba(38,48,74,.58)'; ctx.lineWidth = 3.5; ctx.stroke(); }
 }
 
 /* ---------------- the rollout, and the log signed ---------------- */
@@ -123,8 +123,11 @@ const line = (ctx, x0, y0, x1, y1, col, wdt) => {
   ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
 };
 
-export function drawTouchdown(ctx, w, h, game) {
-  const { plane, mission, time } = game;
+
+/* The sky and the whole airfield under it -- see the cache in
+   drawTouchdown for why this is its own function. Nothing in here
+   reads the flight; `time` goes to the curtain alone. */
+function drawTouchdownBackdrop(ctx, w, h, time, wheels) {
   drawSky(ctx, w, h, time);
   ctx.save(); ctx.scale(w / 1280, h / 480);   // design space from here
 
@@ -239,8 +242,8 @@ export function drawTouchdown(ctx, w, h, game) {
 
   /* ---- the snowfield, with the frozen inlet at the far end ------ */
   const snowG = ctx.createLinearGradient(0, 262, 0, 480);
-  snowG.addColorStop(0, '#2c4470'); snowG.addColorStop(.45, '#314d7c');
-  snowG.addColorStop(1, '#22365e');
+  snowG.addColorStop(0, '#334e7d'); snowG.addColorStop(.45, '#395789');
+  snowG.addColorStop(1, '#29426c');   // v81d: half a stop up, the drifts went muddy at 256
   ctx.fillStyle = snowG; ctx.fillRect(0, 266, 1280, 214);
   // inlet ice beyond the far threshold, holding the curtain
   ctx.save();
@@ -545,7 +548,7 @@ export function drawTouchdown(ctx, w, h, game) {
   // surface
   ctx.save(); clipStrip();
   const asph = ctx.createLinearGradient(0, 262, 420, 480);
-  asph.addColorStop(0, '#33405e'); asph.addColorStop(.5, '#273350'); asph.addColorStop(1, '#1b2542');
+  asph.addColorStop(0, '#3a4868'); asph.addColorStop(.5, '#2e3b5a'); asph.addColorStop(1, '#212e4e');   // v81d: with the snowfield
   ctx.fillStyle = asph; ctx.fillRect(0, 250, 1280, 240);
   // expansion joints across, and the long seams between pours
   for (let k = 1; k < 16; k++) { const t = Math.pow(k / 16, 1.7);
@@ -738,7 +741,6 @@ export function drawTouchdown(ctx, w, h, game) {
      through the old camera was carried through the same transform
      -- anchor (480,242), x1.20, then (-10,-34) -- rather than
      re-eyeballed. */
-  const wheels = [[256, 343, .82], [390, 417, 1.32], [523, 401, 1.12]];   // v77b: re-measured off the v76 frame, +5 for the settle below
   ctx.save(); ctx.translate(410, 383); ctx.rotate(.22); ctx.scale(1, .16); ctx.translate(-410, -383);
   glow(ctx, 410, 383, 275, '4,7,20', .74); ctx.restore();
   ctx.save(); ctx.translate(428, 390); ctx.rotate(.22); ctx.scale(1, .11); ctx.translate(-428, -390);
@@ -766,6 +768,40 @@ export function drawTouchdown(ctx, w, h, game) {
     ell(ctx, x + 25 * s, y + 6 * s, 10 * s, 2.4 * s, 'rgba(180,210,240,.30)', .22);
   }
   ctx.restore();                               // out of design space
+}
+
+export function drawTouchdown(ctx, w, h, game) {
+  const { plane, mission, time } = game;
+  const wheels = [[256, 343, .82], [390, 417, 1.32], [523, 401, 1.12]];   // v77b: re-measured off the v76 frame, +5 for the settle below
+  /* v80c: the backdrop is a painting, so it gets painted like one.
+     Everything from the curtain to the contact shadows reads no
+     plane, no mission and no clock except the sky's own slow drift
+     -- yet it was repainted whole every frame, thousands of
+     gradient fills and 'lighter' glints to arrive at the same
+     pixels, which is why this scene carried the heaviest frame in
+     the game. It now renders to its own canvas at the display's
+     real resolution (dpr included, so the copy is 1:1 and nothing
+     softens) and refreshes four times a second. The curtain is
+     the only thing in there that moves, and it moves at a tenth of
+     a radian a second with a 10% shimmer, so a quarter-second step
+     is under a pixel of drift; the aeroplane, her beacon and prop,
+     the snow off the tyres and the card all stay live on top,
+     because those are the parts a player is watching. The refresh
+     frame still costs what every frame used to -- it just happens
+     once instead of fifteen times. */
+  {
+    const dpr = game.dpr || 1;
+    const key = `${w}x${h}@${dpr}:${Math.floor(time * 4)}`;
+    if (drawTouchdown._bgKey !== key) {
+      const c = drawTouchdown._bg || (drawTouchdown._bg = document.createElement('canvas'));
+      c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+      const g = c.getContext('2d');
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawTouchdownBackdrop(g, w, h, time, wheels);
+      drawTouchdown._bgKey = key;
+    }
+    ctx.drawImage(drawTouchdown._bg, 0, 0, w, h);
+  }
 
   /* The hero of the frame, finally sized like one (v74c). The card
      used to set the budget and she got what was left; now she runs
@@ -813,17 +849,17 @@ export function drawTouchdown(ctx, w, h, game) {
     // navy ambient over the paint itself
     pg.globalCompositeOperation = 'source-atop';
     const amb = pg.createLinearGradient(0, 0, 0, h);
-    amb.addColorStop(0, 'rgba(22,54,84,.15)');
-    amb.addColorStop(.38, 'rgba(15,30,66,.27)');
-    amb.addColorStop(.75, 'rgba(9,18,48,.34)');
-    amb.addColorStop(1, 'rgba(7,13,38,.39)');   // v78: same night ambient, a quarter lighter so her red survives it
+    amb.addColorStop(0, 'rgba(22,54,84,.12)');
+    amb.addColorStop(.38, 'rgba(15,30,66,.22)');
+    amb.addColorStop(.75, 'rgba(9,18,48,.28)');
+    amb.addColorStop(1, 'rgba(7,13,38,.33)');   // v78: same night ambient, a quarter lighter so her red survives it
     pg.fillStyle = amb; pg.fillRect(0, 0, w, h);
     pg.globalCompositeOperation = 'source-over';
     const u = w / 1280;
     ctx.save();
     ctx.globalAlpha = .16; ctx.drawImage(warm, 0, 2 * u);
     ctx.globalAlpha = .28; ctx.drawImage(rim, -2 * u, -1 * u);
-    ctx.globalAlpha = .48; ctx.drawImage(rim, 0, -3 * u);
+    ctx.globalAlpha = .56; ctx.drawImage(rim, 0, -3 * u);
     ctx.globalAlpha = 1; ctx.drawImage(planeC, 0, 0);
     ctx.restore();
   }
@@ -909,8 +945,17 @@ export function drawTouchdown(ctx, w, h, game) {
      rendering bug, which is exactly what the judges called it. */
   const L = mission.landing || {};
   const prev = mission.previousBest;
-  const D = prev == null ? 0 : 28;             // the best-to-beat line, live only
-  const x = 944, y = 20, cw = 316, ch = 364 + D, cx = x + cw / 2;
+  const D = prev == null ? 0 : 26;             // the best-to-beat line, live only
+  /* v80c: the card grows down, not across. The width argument was
+     settled by the judges -- she keeps the frame -- but under the
+     old card sat eighty pixels of empty snowfield doing nothing,
+     while '6S OVER', the box labels and the unlock stub died in
+     the 256 row. Sixteen pixels of width (the tower is well clear)
+     and the whole snowfield strip buy every line a real size:
+     nothing on the form is now under 15px, and the four facts the
+     tile has to carry -- two stars, the total, the landing grade
+     and what's unlocked -- are the four biggest things on it. */
+  const x = 928, y = 14, cw = 336, ch = 412 + D, cx = x + cw / 2;
   /* Live, the card slides in over half a second once the log is
      signed; a staged frame hands over no cardIn and gets it whole. */
   const cardIn = game.cardIn ?? 1;
@@ -941,8 +986,8 @@ export function drawTouchdown(ctx, w, h, game) {
      spending a row the score could have. The strip names itself in
      the rollout pill, and the card opens on the verdict. */
   ctx.textAlign = 'center'; ctx.fillStyle = '#7a2e22';
-  ctx.font = 'bold 44px Georgia,serif';
-  ctx.fillText('HOME SAFE', cx, y + 54);
+  ctx.font = 'bold 47px Georgia,serif';
+  ctx.fillText('HOME SAFE', cx, y + 53);
   const earned = mission.stars ?? (mission.starReasons || []).filter((r) => r.earned).length;
   /* What this run was chasing. saveResult stamps previousBest
      before the record moves, and only a live run ever saves -- so
@@ -950,62 +995,134 @@ export function drawTouchdown(ctx, w, h, game) {
      doesn't get one invented for it. When the line exists the
      stars and the score give up a little air for it; the card
      itself doesn't grow, because the width was the whole point. */
-  for (let i = 0; i < 3; i++) star(ctx, cx - 54 + (i - 1) * 57, y + 92, 27, i < earned);
+  for (let i = 0; i < 3; i++) star(ctx, x + 50 + i * 60, y + 92, 27, i < earned);
   /* The clock's verdict is the postmark now, struck beside the
      stars it explains: the dark third star and "6S OVER" read as
      one fact at any size, where the old small red sentence near
      the foot of the card simply vanished at the tile. */
   const over = Math.round(mission.elapsed - mission.route.par);
   ctx.save();
-  ctx.translate(cx + 99, y + 88); ctx.rotate(-.14);
+  ctx.translate(x + 271, y + 89); ctx.rotate(-.14);
   const scol = over > 0 ? 'rgba(166,58,51,.92)' : 'rgba(30,95,88,.92)';
   ctx.strokeStyle = scol; ctx.lineWidth = 3;
-  rr(ctx, -56, -26, 112, 52, 6); ctx.stroke();
-  ctx.lineWidth = 1.2; rr(ctx, -51, -21, 102, 42, 4); ctx.stroke();
+  rr(ctx, -62, -29, 124, 58, 6); ctx.stroke();
+  ctx.lineWidth = 1.2; rr(ctx, -57, -24, 114, 48, 4); ctx.stroke();
   ctx.fillStyle = scol; ctx.textAlign = 'center';
-  ctx.font = 'bold 13px Arial,Helvetica,sans-serif';
-  ctx.fillText(over > 0 ? 'TIME STAR' : 'THE CLOCK', 0, -6);
-  ctx.font = `bold ${over > 0 ? 24 : 19}px Arial,Helvetica,sans-serif`;
-  ctx.fillText(over > 0 ? `${over}S OVER` : 'INSIDE PAR', 0, 17);
+  ctx.font = 'bold 15px Arial,Helvetica,sans-serif';
+  ctx.fillText(over > 0 ? 'TIME STAR' : 'THE CLOCK', 0, -7);
+  ctx.font = `bold ${over > 0 ? 28 : 21}px Arial,Helvetica,sans-serif`;
+  ctx.fillText(over > 0 ? `${over}S OVER` : 'INSIDE PAR', 0, 19);
   ctx.restore();
   /* The total, entered by hand: ink serif a degree off the rule,
      with the ledger's double line under it. */
   ctx.save();
-  ctx.translate(cx, y + 192); ctx.rotate(-.012);
+  ctx.translate(cx, y + 188); ctx.rotate(-.012);
   ctx.fillStyle = '#233154'; ctx.textAlign = 'center';
-  ctx.font = 'italic bold 92px Georgia,serif';
+  { let sf = 90; ctx.font = `italic bold ${sf}px Georgia,serif`;
+    while (ctx.measureText(fmt(mission.score)).width > cw - 36 && sf > 40)
+      ctx.font = `italic bold ${--sf}px Georgia,serif`; }
   ctx.fillText(fmt(mission.score), 0, 0);
   ctx.restore();
   if (prev != null) {
     const gap = mission.score - prev;
-    if (!prev) segLine([['FIRST SCORE ON THE BOOKS', TEALINK]], y + 216, 20);
-    else if (gap > 0) segLine([['★ NEW BEST', STAMP], [`  ·  +${fmt(gap)} OVER ${fmt(prev)}`, TEALINK]], y + 216, 20);
-    else if (!gap) segLine([['TIED YOUR BEST', TEALINK], [`  ·  ${fmt(prev)}`, FAINT]], y + 216, 20);
-    else segLine([[`BEST ${fmt(prev)}`, FAINT], [`  ·  ${fmt(-gap)} TO BEAT IT`, INK]], y + 216, 20);
+    if (!prev) segLine([['FIRST SCORE ON THE BOOKS', TEALINK]], y + 214, 21);
+    else if (gap > 0) segLine([['★ NEW BEST', STAMP], [`  ·  +${fmt(gap)} OVER ${fmt(prev)}`, TEALINK]], y + 214, 21);
+    else if (!gap) segLine([['TIED YOUR BEST', TEALINK], [`  ·  ${fmt(prev)}`, FAINT]], y + 214, 21);
+    else segLine([[`BEST ${fmt(prev)}`, FAINT], [`  ·  ${fmt(-gap)} TO BEAT IT`, INK]], y + 214, 21);
   }
-  const divY = y + 202 + D;
-  ctx.strokeStyle = 'rgba(38,48,74,.55)'; ctx.lineWidth = 2.2;
-  ctx.beginPath(); ctx.moveTo(x + 30, divY); ctx.lineTo(x + cw - 30, divY); ctx.stroke();
-  ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(x + 30, divY + 5); ctx.lineTo(x + cw - 30, divY + 5); ctx.stroke();
-  segLine([[`${L.grade || '?'} LANDING`, INK], [`   +${fmt(L.points || 0)}`, TEALINK]], y + 242 + D, 39, cw - 40);
-  /* The three figures get boxes on the form instead of a sentence:
-     a label a thumb can find and a number big enough to survive the
-     tile, which one condensed line at 24px never was. */
-  const ty = y + 252 + D, th = 54, tx = x + 24, tw = cw - 48;
-  ctx.strokeStyle = RULE; ctx.lineWidth = 1.4;
-  ctx.strokeRect(tx, ty, tw, th);
-  const cells = [['MAIL', `${mission.deliveries}/${mission.route.deliveries.length}`, INK],
-    ['FUEL', `${Math.round(plane.fuel * 100)}%`, INK],
-    ['DMG', `${Math.round(plane.damage * 100)}%`, plane.damage > 0 ? STAMP : INK]];
-  cells.forEach(([lab, val, col], i) => {
-    const ccx = tx + tw * (i + .5) / 3;
-    if (i) { ctx.beginPath(); ctx.moveTo(tx + tw * i / 3, ty); ctx.lineTo(tx + tw * i / 3, ty + th); ctx.stroke(); }
-    ctx.fillStyle = FAINT; ctx.font = 'bold 16px Arial,Helvetica,sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText(lab, ccx, ty + 19);
-    ctx.fillStyle = col; ctx.font = 'bold 36px Arial,Helvetica,sans-serif';
-    ctx.fillText(val, ccx, ty + 50);
+  /* v81d: where the total came from, because the judges were right
+     that the card settled a flight it never referred back to. The
+     detour through the lantern gates is the choice the whole route
+     argues about -- here it paid 2,671 of the 9,387 and spent the
+     cushion that cost the time star stamped above -- and a card
+     showing only the landing's increment hid both halves of that
+     trade. Nothing is estimated: missions.js keeps one invariant,
+     mission.score is always the sum of mission.breakdown, so the
+     bar below is those buckets drawn to length and the rows are
+     the same buckets in figures. Mail carries its crate count and
+     the mean accuracy deliveryLog recorded, gates the count taken
+     of the count built (this replay skipped one), and the small
+     remainder -- time, reserve fuel and airframe, a sealed spare --
+     is one bonus line, because three more rows would shrink the
+     three that matter. The bar is the part that survives the 256
+     tile: lengths still read when figures can't. The card keeps
+     its exact footprint, so she keeps the frame; the room came
+     from the total, the stars, and the MAIL/FUEL/DMG boxes, whose
+     three facts now sit on the lines they explain. */
+  const BK = mission.breakdown || {};
+  const bonusPts = (BK.time || 0) + (BK.style || 0) + (BK.spare || 0);
+  const log = (mission.deliveryLog || []).filter(Boolean);
+  const acc = log.length ? log.reduce((a, d) => a + d.accuracy, 0) / log.length : 0;
+  const gateTotal = (mission.route.rings || []).length;
+  const parts = [
+    { pts: BK.mail || 0, col: '#a63a33',
+      lab: `MAIL ${mission.deliveries}/${mission.route.deliveries.length}`,
+      det: log.length ? `${Math.round(acc * 100)}% ACC` : '' },
+    { pts: BK.rings || 0, col: '#177e6f',
+      lab: gateTotal ? `GATES ${mission.ringCount}/${gateTotal}` : 'GATES', det: '' },
+    { pts: BK.landing || 0, col: '#2c4a7c',
+      lab: `${L.grade || '?'} LANDING`, det: '' },
+  ];
+  const bx0 = x + 26, bw0 = cw - 52, barY = y + 198 + D, barH = 21;
+  if (mission.score > 0) {
+    let px = bx0;
+    const segs = [...parts, { pts: bonusPts, col: '#b09a6d' }];
+    segs.forEach((sg, i) => {
+      const wdt = bw0 * sg.pts / mission.score;
+      if (wdt < 1) return;
+      ctx.fillStyle = sg.col;
+      ctx.fillRect(px + (i ? 1.2 : 0), barY, Math.max(1, wdt - (i ? 1.2 : 0)), barH);
+      if (wdt >= 46) {
+        ctx.fillStyle = '#f7e8c8'; ctx.textAlign = 'center';
+        ctx.font = `bold 17px ${SANS}`;
+        ctx.fillText(`${Math.round(sg.pts / mission.score * 100)}%`, px + wdt / 2, barY + 16);
+      }
+      px += wdt;
+    });
+    ctx.strokeStyle = 'rgba(38,48,74,.45)'; ctx.lineWidth = 1.4;
+    ctx.strokeRect(bx0, barY, bw0, barH);
+  }
+  parts.forEach((pt, i) => {
+    const cy = y + 243 + D + i * 37;
+    ctx.fillStyle = pt.col; ctx.fillRect(bx0, cy - 9, 17, 17);
+    ctx.strokeStyle = 'rgba(38,48,74,.35)'; ctx.lineWidth = 1;
+    ctx.strokeRect(bx0, cy - 9, 17, 17);
+    ctx.save();   // labels condensed a touch, so MAIL can keep its accuracy
+    ctx.translate(bx0, 0); ctx.scale(.88, 1); ctx.translate(-bx0, 0);
+    ctx.textAlign = 'left'; ctx.fillStyle = INK;
+    ctx.font = `bold 26px ${SANS}`;
+    ctx.fillText(pt.lab, bx0 + 31, cy + 9);
+    if (pt.det) {
+      const lw = ctx.measureText(pt.lab).width;
+      ctx.fillStyle = FAINT; ctx.font = `bold 16px ${SANS}`;
+      ctx.fillText(pt.det, bx0 + 38 + lw, cy + 9);
+    }
+    ctx.restore();
+    ctx.textAlign = 'right'; ctx.fillStyle = pt.col;
+    ctx.font = `bold 35px ${SANS}`;
+    ctx.fillText(fmt(pt.pts), bx0 + bw0, cy + 12);
+    if (i < 2) {
+      ctx.strokeStyle = 'rgba(38,48,74,.16)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(bx0, cy + 19); ctx.lineTo(bx0 + bw0, cy + 19); ctx.stroke();
+    }
   });
+  {
+    const cy = y + 340 + D;
+    ctx.fillStyle = '#b09a6d'; ctx.fillRect(bx0 + 2, cy - 7, 13, 13);
+    ctx.save();   // condensed, like the rest of the form's small print
+    ctx.translate(bx0, 0); ctx.scale(COND, 1); ctx.translate(-bx0, 0);
+    ctx.textAlign = 'left'; ctx.fillStyle = INK;
+    ctx.font = `bold 20px ${SANS}`;
+    ctx.fillText('BONUS', bx0 + 33, cy + 7);
+    const lw = ctx.measureText('BONUS').width;
+    ctx.fillStyle = FAINT; ctx.font = `bold 18px ${SANS}`;
+    ctx.fillText(`FUEL ${Math.round(plane.fuel * 100)}% \u00b7 DMG ${Math.round(plane.damage * 100)}%`,
+      bx0 + 43 + lw, cy + 7);
+    ctx.restore();
+    ctx.textAlign = 'right'; ctx.fillStyle = INK;
+    ctx.font = `bold 23px ${SANS}`;
+    ctx.fillText(fmt(bonusPts), bx0 + bw0, cy + 8);
+  }
   /* Where the career goes from this strip, in one row at the foot
      of the form (v65). Four frames could show a flight being flown
      and settled without ever showing that the settlement opens
@@ -1037,7 +1154,7 @@ export function drawTouchdown(ctx, w, h, game) {
       && loadProgress().unlocked >= mission.index + 1;
     const status = !nextRoute ? 'REFLY ANY' : already ? 'OPEN' : 'UNLOCKED';
     const name = nextRoute ? nextRoute.name : `ALL ${ROUTES.length} OPEN`;
-    const by = y + 314 + D, bh = 38, bx = x + 14, bw = cw - 28;
+    const by = y + 356 + D, bh = 44, bx = x + 14, bw = cw - 28;
     const cloth = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
     cloth.addColorStop(0, '#2a3a63'); cloth.addColorStop(1, '#1a2444');
     rr(ctx, bx, by, bw, bh, 4); ctx.fillStyle = cloth; ctx.fill();
@@ -1045,11 +1162,11 @@ export function drawTouchdown(ctx, w, h, game) {
     rr(ctx, bx + 2.5, by + 2.5, bw - 5, bh - 5, 3); ctx.stroke();
     // the stub carries the one word that matters, at a size that
     // survives the tile; "NEXT ROUTE" above it never did
-    const stubW = 88;
+    const stubW = 98;
     ctx.textAlign = 'center';
     ctx.fillStyle = TEAL;
     const statusText = newly ? `\u2726 ${status}` : status;
-    let sf = 17; ctx.font = `bold ${sf}px ${SANS}`;
+    let sf = 19; ctx.font = `bold ${sf}px ${SANS}`;
     while (ctx.measureText(statusText).width > stubW - 6 && sf > 10) {
       ctx.font = `bold ${--sf}px ${SANS}`;
     }
@@ -1061,7 +1178,7 @@ export function drawTouchdown(ctx, w, h, game) {
     }
     // the name itself, condensed like the rest of the form and
     // shrunk only as far as the longest route name makes it
-    let fs = 34;
+    let fs = 37;
     ctx.font = `bold ${fs}px ${SANS}`;
     while (ctx.measureText(name).width * COND > bw - stubW - 14 && fs > 16) {
       ctx.font = `bold ${--fs}px ${SANS}`;

@@ -571,7 +571,7 @@ function drawOutside(ctx, w, h, game, ringPass = null) {
      crowded the warning tags; 1.27 keeps the bigger trapezoid
      and the countable lenses, with the vanishing point still
      sitting in the gap the tags leave for it. */
-  const lens = approach ? 1.27 + 0.21 * approachLean(game, approach) : 1.10;   // v75d: the lean reaches the glass
+  const lens = approach ? 1.27 + 0.28 * approachLean(game, approach) : 1.10;   // v80c: +0.07 -- the lean takes the strip, not the scenery
   ctx.scale(lens, lens);
   ctx.translate(
     -w * 0.5 + stripX + Math.sin(plane.bobPhase * 0.7) * 3,
@@ -4535,20 +4535,25 @@ function drawPanel(ctx, w, h, game) {
      they grew in the panel instead of the whole room growing
      around them and taking the furniture out of the picture. */
   const lean = approachLean(game);
-  const rMain = (74 + 5 * lean) * u, rOuter = (54 + 1.5 * lean) * u;
-  const uMain = u * (1.09 + 0.06 * lean), uOuter = u * (0.88 + 0.03 * lean);
-  drawHeading(ctx, w * 0.222, gaugeY, rOuter, plane, game, uOuter);
-  drawVerticalSpeed(ctx, w * 0.778, gaugeY, rOuter, plane, uOuter, game);
+  /* v80c: the primaries take the last millimetres the plate has. Three
+     pixels of case and a tenth more type -- numerals, drums, needles
+     together -- is what separates 'three cream circles' from 61 KT
+     and 142 in the 256 row; the outers slide a few pixels outboard
+     to pay for it, cruise (lean 0) keeps the old furniture exactly. */
+  const rMain = (74 + 8 * lean) * u, rOuter = (54 + 0.5 * lean) * u;
+  const uMain = u * (1.09 + 0.12 * lean), uOuter = u * (0.88 + 0.03 * lean);
+  drawHeading(ctx, w * (0.222 - 0.006 * lean), gaugeY, rOuter, plane, game, uOuter);
+  drawVerticalSpeed(ctx, w * (0.778 + 0.006 * lean), gaugeY, rOuter, plane, uOuter, game);
   if (approachEvent(game)) {
     ctx.save();
     ctx.fillStyle = 'rgba(16,20,42,.26)';
-    for (const gx of [w * 0.222, w * 0.778]) {
+    for (const gx of [w * (0.222 - 0.006 * lean), w * (0.778 + 0.006 * lean)]) {
       ctx.beginPath(); ctx.arc(gx, gaugeY, rOuter + 2 * u, 0, TAU); ctx.fill();
     }
     ctx.restore();
   }
   drawAirspeedGauge(ctx, w * 0.362, gaugeY, rMain, plane, uMain, game);
-  drawAttitude(ctx, cx, gaugeY, (77 + 5 * lean) * u, plane, uMain);
+  drawAttitude(ctx, cx, gaugeY, (77 + 8 * lean) * u, plane, uMain);
   drawAltimeterGauge(ctx, w * 0.638, gaugeY, rMain, plane, uMain);
 
   drawFloor(ctx, w, h, L);
@@ -7585,7 +7590,7 @@ function drawTowerCall(ctx, w, h, game, event) {
     ctx.strokeText(event.headline, x + 15 * u, y + 59 * u);
     ctx.fillStyle = '#fff3da';
     ctx.fillText(event.headline, x + 15 * u, y + 59 * u);
-    ctx.font = `900 ${16.5 * u}px ${SANS}`;
+    ctx.font = `900 ${18.5 * u}px ${SANS}`;
     ctx.fillStyle = '#e0c48c';
     ctx.fillText(event.sub || '', x + 15 * u, y + 84 * u);
   } else {
@@ -7661,8 +7666,8 @@ function drawApproachCall(ctx, w, h, game, approach) {
        tags outboard, so the gap over the far threshold actually
        gets wider while the warning gets bigger. The bottom edge
        stays where v48 left it; the vanishing point keeps its air. */
-    const pw = 648 * u;   // v75d: the tags are gone, the sentence takes the sky
-    const ph = 54 * u;    // v76d: six pixels back, the figures below need them
+    const pw = 700 * u;   // v80c: wider still -- the sentence gets its full size, not fitFont's mercy
+    const ph = 52 * u;   // v80c r2: two pixels back to the far threshold    // v76d: six pixels back, the figures below need them
     const x = w * 0.5 - pw / 2, y = h * 0.008;
     const pulse = 0.72 + 0.28 * Math.sin(time * 6.5);
     ctx.shadowColor = 'rgba(3,5,14,.8)';
@@ -7700,7 +7705,7 @@ function drawApproachCall(ctx, w, h, game, approach) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
-    fitFont(ctx, title, pw - 100 * u, 40 * u, '900', SANS);
+    fitFont(ctx, title, pw - 100 * u, 43 * u, '900', SANS);
     ctx.strokeStyle = 'rgba(30,6,12,.9)';
     ctx.lineWidth = 4.5 * u;
     ctx.strokeText(title, w * 0.5, y + ph / 2 + 1 * u);
@@ -7731,7 +7736,11 @@ function drawApproachCall(ctx, w, h, game, approach) {
     const fpm = Math.round(plane.verticalSpeed * 196.85 / 10) * 10;
     const figures = `${errKt < 0 ? '\u2212' : errKt > 0 ? '+' : ''}${Math.abs(errKt)} KT`
       + `  \u00b7  ${fpm <= 0 ? 'SINKING' : 'CLIMBING'} ${Math.abs(fpm)}`;
-    const tw2 = 360 * u, th2 = 36 * u;
+    /* v80c: this tab is the state of the aeroplane, so it reads like one.
+       26px type arrived in the 256 row as five pixels of gold; 32px on
+       a taller tab keeps '−3 KT · SINKING 630' legible whole, and the
+       lower edge still stops above the far threshold. */
+    const tw2 = 452 * u, th2 = 44 * u;
     const tx2 = w * 0.5 - tw2 / 2, ty2 = y + ph - 5 * u;
     ctx.shadowColor = 'rgba(3,5,14,.8)';
     ctx.shadowBlur = 10 * u; ctx.shadowOffsetY = 4 * u;
@@ -7745,7 +7754,7 @@ function drawApproachCall(ctx, w, h, game, approach) {
     roundRect(ctx, tx2, ty2, tw2, th2, 8 * u); ctx.stroke();
     for (const sx of [tx2 + 11 * u, tx2 + tw2 - 11 * u]) screw(ctx, sx, ty2 + th2 / 2, 2.4 * u, 0.7);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    fitFont(ctx, figures, tw2 - 44 * u, 26 * u, '900', SANS);
+    fitFont(ctx, figures, tw2 - 44 * u, 32 * u, '900', SANS);
     ctx.strokeStyle = 'rgba(10,4,8,.9)'; ctx.lineWidth = 3.5 * u; ctx.lineJoin = 'round';
     ctx.strokeText(figures, w * 0.5, ty2 + th2 / 2 + 1 * u);
     ctx.fillStyle = '#ffd98f';
