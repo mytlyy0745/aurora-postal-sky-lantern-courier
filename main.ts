@@ -1,13 +1,23 @@
 // AURORA POSTAL — Sky Lantern Courier (Node 22, standard library only).
-// A golden-hour archipelago flight game: pilot a cream-and-crimson seaplane between island
-// villages, deliver glowing lantern parcels, thread golden lantern rings and land on the island
-// runway as the aurora comes out. The game itself is this directory's game/ folder — plain static
-// files a desktop browser loads offline (game/index.html plus ES modules under game/src/, every
-// pixel drawn in Canvas 2D code, every sound synthesized with WebAudio, no library and no network
-// request). This program hands the entry in: it copies game/ and screenshots/ from beside this
-// file to /output and writes /output/dossier.json, the summary the judge reads, with the vendored
-// make.fun library. The four screenshots are real renders of the game's own ?shot= scenes
-// (flight, ring, landing, title) at 1280x480, the first by name being the cover.
+// An archipelago mail run in a cream-and-crimson floatplane: choose fuel or a spare crate at the
+// briefing, take off from the water between the lantern buoys, drop glowing crates onto village
+// pads through real wind, climb for the golden rings if the tanks allow, then bring her home to
+// runway 01 through the windshear and sign the log. Three routes unlock in order and each changes
+// the light and the weather — the Dawn Run before sunrise, the Aurora Express from noon over the
+// coral lagoon through sunset to the aurora above the sea fog, and the Volcano Final in ridge sink
+// and gusts. One simulation flies a real position on the chart in metres, so the drop predictor,
+// the postal chart, the cockpit PAPI, the fuel projection and the landing grader all read the same
+// numbers. C or V cycles three cameras over that one state — the scene cameras the route
+// chooses, a true chase camera behind the wing that you can simply fly from, and the full
+// cockpit. The game itself is this directory's game/ folder — plain static files a desktop browser
+// loads offline (game/index.html plus ES modules under game/src/, every pixel drawn in Canvas 2D
+// code, every sound synthesized with WebAudio, no library and no network request). This program
+// hands the entry in: it copies game/ and screenshots/ from beside this file to /output and writes
+// /output/dossier.json, the summary the judge reads, with the vendored make.fun library. The four
+// screenshots are real renders of the game's own ?shot= scenes at 1280x480 — lagoon (the cover:
+// noon over the coral lagoon, the game's only top-down camera), flight (a sunset delivery with the
+// ring-or-route decision in the world), cockpit (the instrument seat on approach) and aurora (the
+// finale above the sea fog, flying the lantern corridor home).
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
@@ -44,10 +54,10 @@ const caps: DossierCaps = {
 // idea which four moments this particular game is supposed to show a judge. That knowledge
 // lives here instead: the route a lantern parcel takes, in the order a player flies it.
 const LANTERN_ROUTE = [
-  { order: 1, scene: 'flight', moment: 'golden-hour departure over the archipelago' },
-  { order: 2, scene: 'ring', moment: 'threading a golden lantern ring' },
-  { order: 3, scene: 'landing', moment: 'touching down on the island runway' },
-  { order: 4, scene: 'complete', moment: 'delivery complete under the aurora' },
+  { order: 1, scene: 'lagoon', moment: 'noon over the coral lagoon, the cover' },
+  { order: 2, scene: 'flight', moment: 'a sunset delivery, ring or route home' },
+  { order: 3, scene: 'cockpit', moment: 'the instrument seat on approach' },
+  { order: 4, scene: 'aurora', moment: 'the lantern corridor home above the sea fog' },
 ] as const;
 
 function parcelWeight(bytes: number): string {
