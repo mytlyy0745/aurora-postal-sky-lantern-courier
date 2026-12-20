@@ -16,8 +16,8 @@
 // /output/dossier.json, the summary the judge reads, with the vendored make.fun library. The four
 // screenshots are real renders of the game's own ?shot= scenes at 1280x480 — lagoon (the cover:
 // noon over the coral lagoon, the game's only top-down camera), flight (a sunset delivery with the
-// ring-or-route decision in the world), cockpit (the instrument seat on approach) and aurora (the
-// finale above the sea fog, flying the lantern corridor home).
+// ring-or-route decision in the world), cockpit (the instrument seat on approach) and touchdown
+// (the rollout on runway 01 under the aurora, log signed, the whole flight settled on one card).
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
@@ -57,7 +57,7 @@ const LANTERN_ROUTE = [
   { order: 1, scene: 'lagoon', moment: 'noon over the coral lagoon, the cover' },
   { order: 2, scene: 'flight', moment: 'a sunset delivery, ring or route home' },
   { order: 3, scene: 'cockpit', moment: 'the instrument seat on approach' },
-  { order: 4, scene: 'aurora', moment: 'the lantern corridor home above the sea fog' },
+  { order: 4, scene: 'touchdown', moment: 'the rollout on runway 01, the log signed' },
 ] as const;
 
 function parcelWeight(bytes: number): string {

@@ -20,13 +20,14 @@
    of itself rather than to a plausible-looking lie. */
 import { COLORS, clamp, formatTime } from './palette.js';
 import {
-  dangerColor, drawAltimeter, drawAirspeed, ENGINE_CLUSTER_W,
+  dangerColor, drawAltimeter, drawAirspeed,
   roundRect, topDanger,
 } from './instruments.js';
 import { inputHint } from './input.js';
 import { gradeLanding, MAP_W_M, MAP_H_M } from './physics.js';
 import { DELIVERY_RADIUS_M, RUNWAY_HEADING, landingPoints } from './missions.js';
 import { crateScreenPoint } from './aircraft-render.js';
+import { drawRadioStrip } from './radio.js';
 
 const MARGIN = 16;
 const TAU = Math.PI * 2;
@@ -287,9 +288,12 @@ export function drawHUD(ctx, w, h, plane, mission, scene = 'flight', state = {})
       ? 0.78 * (1 - clamp(tradeoff.entry ?? 1, 0, 1)) : 0.84, MARGIN, MARGIN + 70,
       0.94,
       () => drawRecipientCard(ctx, w, h, mission, scene, decision === 'tradeoff'));
-    recede(ctx, 0.76, w / 2, MARGIN, 0.94, () => drawHeadingTape(
-      ctx, w / 2, MARGIN, tapeW, plane.heading,
-      state.targetBearing ?? sim.nav?.bearing));
+    /* v61r: the heading doesn't recede for any decision. Altitude,
+       speed and heading are the three readings this HUD exists to
+       keep on screen; context panels step back, the instruments
+       don't. */
+    drawHeadingTape(ctx, w / 2, MARGIN, tapeW, plane.heading,
+      state.targetBearing ?? sim.nav?.bearing);
     recede(ctx, 0.78, w - MARGIN, MARGIN, 1,
       () => drawMinimap(ctx, w - MARGIN - 178, MARGIN, 178, 98,
         plane, mission, scene, sim));
@@ -361,7 +365,37 @@ export function glassPanel(ctx, x, y, w, h, alpha = 0.75, quiet = false) {
   ctx.save();
   if (receded < 1) {
     ctx.globalAlpha = ctx.globalAlpha / receded * Math.max(receded, 0.95);
-    alpha = Math.max(alpha, 0.92);
+    if (!quiet) alpha = Math.max(alpha, 0.92);
+  }
+  /* v61r: in flight the quiet finish stops being a plate at all.
+     Three instruments in this HUD are hardware -- the altimeter,
+     the airspeed and the heading window, all solid, all with big
+     numerals, exactly the readings the game promises on screen.
+     Everything else is information, and information doesn't need
+     a brass frame, a teal hairline, a sheen, a crown and a pool
+     of shadow at its foot to be believed; eight of those plates
+     in one frame was what turned the contact sheet into a
+     dashboard collection with a painting behind it. So a quiet
+     panel is now one flat smoked scrim, frameless and a step
+     more transparent than its caller asked for, with just enough
+     soft shadow to lift the type off bright water. The callers'
+     alphas still rank them -- a warning stays denser than a
+     controls reminder -- they just no longer all land near
+     opaque. Receding no longer deepens the scrim back to 0.92
+     either: the contents step back, the tint stays where it
+     was, and a demoted panel finally looks demoted instead of
+     keeping its plate and losing its ink. Title, briefing and
+     log keep the full polish below, because there the panel is
+     the subject. */
+  if (quiet) {
+    ctx.shadowColor = 'rgba(4,10,24,.24)';
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = `rgba(9,19,38,${Math.max(0.48, alpha - 0.20)})`;
+    roundRect(ctx, x, y, w, h, 10);
+    ctx.fill();
+    ctx.restore();
+    return;
   }
   ctx.shadowColor = quiet ? 'rgba(4,10,24,.30)' : 'rgba(4,10,24,.48)';
   ctx.shadowBlur = quiet ? 8 : 14;
@@ -457,29 +491,20 @@ export function drawMissionCard(ctx, x, y, mission) {
      properly, and in the air the dashed gold line on the chart says it
      better. The card is ten pixels shorter for losing it, and the
      numbers that remain picked up the point it was spending. */
-  const w = 212, h = 62;
+  const w = 212, h = 56;   // v61r: the divider and its air are gone
   const total = Math.max(1, mission.route.deliveries.length);
   const done = clamp(mission.deliveries, 0, total);
   ctx.save();
   glassPanel(ctx, x, y, w, h, 0.72, true);
   // Lit lantern beside the route name.
   ctx.fillStyle = 'rgba(238,194,126,.85)';
-  ctx.shadowColor = '#ffc86e';
-  ctx.shadowBlur = 3;
-  ctx.beginPath(); ctx.arc(x + 15, y + 15, 3.6, 0, Math.PI * 2); ctx.fill();
-  ctx.shadowBlur = 0;
+  ctx.beginPath(); ctx.arc(x + 15, y + 13.5, 3.6, 0, Math.PI * 2); ctx.fill();
   ctx.textAlign = 'left';
   ctx.fillStyle = 'rgba(238,226,200,.92)';
   ctx.font = 'bold 15px monospace';
-  ctx.fillText(mission.route.name, x + 26, y + 19);
-  // Engraved divider between the route and its numbers.
-  const rule = ctx.createLinearGradient(x + 12, 0, x + w - 12, 0);
-  rule.addColorStop(0, 'rgba(255,206,134,.20)');
-  rule.addColorStop(1, 'rgba(255,206,134,.05)');
-  ctx.fillStyle = rule;
-  ctx.fillRect(x + 12, y + 25, w - 24, 1);
-  ctx.fillStyle = 'rgba(3,8,20,.5)';
-  ctx.fillRect(x + 12, y + 26, w - 24, 1);
+  ctx.fillText(mission.route.name, x + 26, y + 18);
+  /* v61r: no engraved divider. Two hairlines across a frameless
+     scrim were furniture from the plate era. */
   /* v23: three numbers, no words. "SCORE" and the envelope were
      spending a third of the row labelling figures nobody
      misreads — a fraction beside a parcel bar is the mail, the
@@ -492,7 +517,7 @@ export function drawMissionCard(ctx, x, y, mission) {
      number, "3,253" is a score. */
   ctx.font = 'bold 18px monospace';
   ctx.fillStyle = '#6fd8c0';
-  ctx.fillText(`${done}/${total}`, x + 12, y + 46);
+  ctx.fillText(`${done}/${total}`, x + 12, y + 42);
   const doneW = ctx.measureText(`${done}/${total}`).width;
   /* v46: DONE, in small type beside the fraction, because the
      fraction alone was genuinely ambiguous. The lagoon frame has
@@ -510,17 +535,17 @@ export function drawMissionCard(ctx, x, y, mission) {
      the largest the gap before the score holds, and it reads
      there; at 256 the whole word is texture either way, so it
      may as well be legible at the distance that can use it. */
-  ctx.font = 'bold 10.5px monospace';
+  ctx.font = 'bold 12px monospace';   // v61r: a word that settles a reading has to be readable itself
   ctx.fillStyle = 'rgba(111,216,192,.88)';
-  ctx.fillText('DONE', x + 17 + doneW, y + 46);
+  ctx.fillText('DONE', x + 17 + doneW, y + 42);
   ctx.font = 'bold 20px monospace';
   ctx.fillStyle = '#eec98a';
   ctx.textAlign = 'center';
-  ctx.fillText(mission.score.toLocaleString('en-US'), x + w / 2 + 6, y + 46);
+  ctx.fillText(mission.score.toLocaleString('en-US'), x + w / 2 + 6, y + 42);
   ctx.font = 'bold 16px monospace';
   ctx.fillStyle = 'rgba(240,228,204,.96)';
   ctx.textAlign = 'right';
-  ctx.fillText(formatTime(mission.elapsed), x + w - 12, y + 46);
+  ctx.fillText(formatTime(mission.elapsed), x + w - 12, y + 42);
   ctx.textAlign = 'left';
   // Delivery progress: one segment per parcel, flat mint. A glow here
   // bled into the neighbouring segments and made 2/4 look like 3/4.
@@ -529,7 +554,7 @@ export function drawMissionCard(ctx, x, y, mission) {
     ctx.fillStyle = i < done ? '#54c9ab' : 'rgba(255,255,255,.18)';
     // v48g: 5px tall, not 3.5 -- the one part of the card a 256px
     // tile can still count, if it survives the shrink at all.
-    roundRect(ctx, x + 12 + i * (segW + 4), y + 52.5, segW, 5, 2.5);
+    roundRect(ctx, x + 12 + i * (segW + 4), y + 47.5, segW, 5, 2.5);
     ctx.fill();
   }
   ctx.restore();
@@ -557,7 +582,7 @@ export function drawHeadingTape(ctx, cx, y, width, heading, targetBearing) {
      slide under the HDG plate and vanish on exactly the heading
      where you'd caught your target; now it draws over the window's
      foot, so "diamond on the lubber line" is a thing you can see. */
-  const h = 34;
+  const h = 36;   // v61r: two pixels, both spent on the digits
   /* v45: the tape owns one width in every camera. Callers each
      re-derived 118-132 from their own arithmetic, so the same
      instrument was a slightly different object per frame; the cap
@@ -579,12 +604,8 @@ export function drawHeadingTape(ctx, cx, y, width, heading, targetBearing) {
   ctx.save();
   roundRect(ctx, x, y, width, h, 9);
   ctx.clip();
-  // The rail the diamond rides, faint enough to be furniture.
-  ctx.strokeStyle = 'rgba(255,206,134,.15)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(x + 10, y + 29.5); ctx.lineTo(x + width - 10, y + 29.5);
-  ctx.stroke();
+  /* v61r: the diamond's rail is gone; a hairline under a lit
+     diamond was one more line asking to be noticed. */
   /* Ticks every 5 degrees, labels every 20, cardinals highlighted —
      all of it dimming toward the ends instead of ending at a dark
      gradient slab. The dark shadow under the type is what lets the
@@ -619,7 +640,7 @@ export function drawHeadingTape(ctx, cx, y, width, heading, targetBearing) {
   /* Round first, then wrap: 359.6 is a heading a live approach really
      flies, and rounding it after the wrap printed 360 on the drum. */
   const digits = `${String(Math.round(((heading % 360) + 360) % 360) % 360).padStart(3, '0')}°`;
-  ctx.font = 'bold 19px monospace';
+  ctx.font = 'bold 22px monospace';   // v61r: a primary reading, set like one
   // Thirteen pixels of padding, not eighteen: the window was
   // spending width the drum needed, and the digits never missed it.
   const winW = ctx.measureText(digits).width + 13;
@@ -630,6 +651,12 @@ export function drawHeadingTape(ctx, cx, y, width, heading, targetBearing) {
     const major = card % 10 === 0;
     const cardinal = card % 90 === 0;
     const fade = 0.25 + 0.75 * clamp((width / 2 - Math.abs(tx - cx)) / 22, 0, 1);
+    /* v61r: the 5-degree minors are gone whole. Even as a faint
+       fringe they were a picket fence at contact-sheet size, and
+       nobody steers a courier route five degrees at a time -- the
+       10-degree majors, the cardinals and the diamond are the
+       scale. */
+    if (!major && !cardinal) continue;
     /* What this tick wants to say, decided before it's drawn, so a
        labelled tick can stop short of its own label instead of
        running through the top of it. The label survives only if its
@@ -667,14 +694,14 @@ export function drawHeadingTape(ctx, cx, y, width, heading, targetBearing) {
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(tx, y + 4);
-    ctx.lineTo(tx, y + (labelled ? 11 : cardinal ? 12 : major ? 18 : 8.5));
+    ctx.lineTo(tx, y + (labelled ? 11 : cardinal ? 13 : 19));
     ctx.stroke();
     if (labelled) {
       // The one letter left on the drum doesn't fade to a rumour
       // at the ends; the ticks can fall away, the cardinal can't.
       ctx.fillStyle = `rgba(246,214,156,${0.72 + 0.28 * fade})`;
       ctx.textAlign = 'center';
-      ctx.fillText(label, tx, y + 27.5);
+      ctx.fillText(label, tx, y + 29);
     }
   }
   ctx.shadowBlur = 0;
@@ -695,13 +722,14 @@ export function drawHeadingTape(ctx, cx, y, width, heading, targetBearing) {
   plate.addColorStop(0, 'rgba(28,46,78,.97)');
   plate.addColorStop(1, 'rgba(8,18,36,.97)');
   ctx.fillStyle = plate;
-  roundRect(ctx, cx - winW / 2, y + 4, winW, 23, 7); ctx.fill();
-  ctx.strokeStyle = 'rgba(212,176,126,.65)'; ctx.lineWidth = 1.1; ctx.stroke();
+  roundRect(ctx, cx - winW / 2, y + 4, winW, 25, 7); ctx.fill();
+  /* v61r: solid, but no brass outline -- the window's density is
+     what separates it from the scrim now. */
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = 'bold 19px monospace';
+  ctx.font = 'bold 22px monospace';
   ctx.fillStyle = 'rgba(246,236,212,.98)';
-  ctx.fillText(digits, cx, y + 16);
+  ctx.fillText(digits, cx, y + 17.5);
   ctx.textBaseline = 'alphabetic';
   // Centre lubber, pointing down into the window.
   ctx.fillStyle = '#eec98a';
@@ -721,7 +749,7 @@ export function drawHeadingTape(ctx, cx, y, width, heading, targetBearing) {
     const tx = cx + clamp(delta * pxPerDeg, -maxDx, maxDx);
     // v48g: half again as wide. The diamond is the tape's one
     // steering instruction, and it was the smallest mark on it.
-    const cy = y + 29;
+    const cy = y + 31;
     ctx.fillStyle = '#ffc86e';
     ctx.shadowColor = '#ffc86e';
     ctx.shadowBlur = 7;
@@ -809,7 +837,7 @@ function coastPath(ctx, cx, cy, rx, ry, rot, profile, scale = 1, ox = 0, oy = 0)
    quietest lie: the one bright scene in the set carried the
    darkest panel in it. */
 const CHART_DAY = {
-  sea: ['#2b828e', '#1f6679', '#184f68'],
+  sea: ['#33909c', '#287889', '#206377'],   // v61r: noon water, not a navy inset
   shelf: 'rgba(146,228,208,.40)', sand: '#e7cb92',
   land: ['#5f8d60', '#406d4d', '#305642'], relief: 'rgba(30,62,44,.38)',
   coast: 'rgba(255,242,204,.80)', grid: 'rgba(190,240,230,.10)',
@@ -857,13 +885,10 @@ function drawChartIsland(ctx, isle, k, chart = CHART_NIGHT) {
   ctx.lineWidth = 1.2;
   ctx.stroke();
 
-  // Relief: the coast again, smaller and pushed off-centre, so the high
-  // ground sits where a ridge would instead of as a bullseye. Fill
-  // only now -- its outline read as a second coastline at small size.
+  /* v61r: flat land. The offset relief blob inside every island
+     was a second coastline at chart size, and thirteen of them
+     were most of the chart's visual noise. Sand rim, green, done. */
   const hx = -rx * 0.10, hy = -ry * 0.14;
-  ctx.fillStyle = chart.relief;
-  coastPath(ctx, x, y, rx, ry, rot, profile, 0.68, hx, hy);
-  ctx.fill();
   if (kind === 'volcano') {
     // One crater ring and the ember -- the cone you can see smoking
     // in the flight scene is on the chart too, at a size that
@@ -958,7 +983,17 @@ export function drawMinimap(ctx, x, y, w, h, plane, mission, scene, sim = null) 
      everything inside is redrawn to spend the room on fewer,
      bigger marks rather than on more of them. */
   if (w > 170) { x += w - 170; w = 170; }
-  h = 98;   // the chart owns its height too; callers only name the corner
+  /* v61r: where the route strip flies, the chart stops repeating
+     it. The lagoon and the aurora both carry the strip along the
+     bottom with the destination and its metres set large, and the
+     banner often names the same island a third time -- yet the
+     chart still spent a fifth of its height on a header saying
+     TERN ISLAND over a map of Tern Island. In those two scenes,
+     live and staged alike, the chart is the map alone and eighteen
+     pixels shorter for it. Everywhere else there is no strip, so
+     the header keeps the name and the leg it has always carried. */
+  const stripCarriesName = scene === 'lagoon' || scene === 'aurora';
+  h = stripCarriesName ? 80 : 98;   // the chart owns its height too; callers only name the corner
   // Only the lagoon flies at noon. Dawn and the spray takeoff
   // both leave before sunrise over snow, and turquoise noon
   // water in their corner argued with the scene under it.
@@ -1006,6 +1041,7 @@ export function drawMinimap(ctx, x, y, w, h, plane, mission, scene, sim = null) 
       : navLabel(sim.nav)).replace(/ (M|KM)\b/, '$1');
   const nameX = x + 18, legRight = x + w - 9;
   const header = fitChartHeader(ctx, nextName, headerDist, legRight - nameX);
+  if (!stripCarriesName) {
   ctx.fillStyle = '#f2cd8d';
   ctx.beginPath();
   ctx.moveTo(x + 8, y + 6.5); ctx.lineTo(x + 13.5, y + 11);
@@ -1020,7 +1056,10 @@ export function drawMinimap(ctx, x, y, w, h, plane, mission, scene, sim = null) 
     ctx.textAlign = 'left';
   }
 
-  const map = { x: x + 7, y: y + 19, w: w - 14, h: h - 25 };
+  }
+  const map = stripCarriesName
+    ? { x: x + 6, y: y + 6, w: w - 12, h: h - 12 }
+    : { x: x + 7, y: y + 19, w: w - 14, h: h - 25 };
   /* Islands shrink a little faster than the frame. The chart lost more
      height than width, and islands scaled purely by width would have
      closed the channels between close neighbours; slightly smaller
@@ -1049,28 +1088,16 @@ export function drawMinimap(ctx, x, y, w, h, plane, mission, scene, sim = null) 
   sea.addColorStop(0, chart.sea[0]);
   sea.addColorStop(0.55, chart.sea[1]);
   sea.addColorStop(1, chart.sea[2]);
+  ctx.save();
+  ctx.globalAlpha *= 0.90;   // v61r: the painting breathes through the chart a little
   ctx.fillStyle = sea;
   ctx.fillRect(map.x, map.y, map.w, map.h);
+  ctx.restore();
 
-  /* Graticule: three meridians, two parallels, faint enough to
-     sit under everything. The current strokes that used to share
-     this layer are gone in v48g -- seven 8px squiggles in the
-     open water were texture at full size and flecks at every
-     size below it, and the grid already says "surveyed". */
-  ctx.strokeStyle = chart.grid;
-  ctx.lineWidth = 1;
-  for (let i = 1; i < 4; i++) {
-    ctx.beginPath();
-    ctx.moveTo(map.x + (map.w * i) / 4, map.y);
-    ctx.lineTo(map.x + (map.w * i) / 4, map.y + map.h);
-    ctx.stroke();
-  }
-  for (let i = 1; i < 3; i++) {
-    ctx.beginPath();
-    ctx.moveTo(map.x, map.y + (map.h * i) / 3);
-    ctx.lineTo(map.x + map.w, map.y + (map.h * i) / 3);
-    ctx.stroke();
-  }
+  /* v61r: the graticule goes the way of the soundings. Five
+     hairlines across 156 pixels said "surveyed" at full size and
+     read as scratches at every size below it; the coastlines
+     already say this is a chart. */
   /* The depth soundings are gone. Five italic numbers at seven and a
      half pixels were never readings — nobody is choosing a channel by
      them from a floatplane — they were grey specks the eye kept trying
@@ -1092,7 +1119,7 @@ export function drawMinimap(ctx, x, y, w, h, plane, mission, scene, sim = null) 
     { at: home, rx: 14, ry: 8.5, rot: 0.25, coast: 7, kind: 'home', seed: 18 },
   ];
   ctx.save();
-  ctx.globalAlpha *= 0.80;   // scenery sits under the islands on the route, but it's still land
+  ctx.globalAlpha *= 0.52;   // v61r: scenery is context, so it finally sits at context volume
   for (const isle of scenery) {
     drawChartIsland(ctx, { ...isle, x: mx(isle.at[0]), y: my(isle.at[1]) }, k, chart);
   }
@@ -1437,11 +1464,8 @@ export function drawMinimap(ctx, x, y, w, h, plane, mission, scene, sim = null) 
      exchange for nothing. */
   ctx.restore();
 
-  // The chart sits in its own brass inner frame.
-  ctx.strokeStyle = 'rgba(200,168,118,.42)';
-  ctx.lineWidth = 1.1;
-  roundRect(ctx, map.x, map.y, map.w, map.h, 6);
-  ctx.stroke();
+  /* v61r: no brass inner frame. The sea's own edge against the
+     scrim is boundary enough. */
   ctx.restore();
 }
 
@@ -1611,6 +1635,87 @@ function targetReticle(ctx, cx, cy, rx, ry, elapsed) {
     ctx.moveTo(dx - side * 6, cy);
     ctx.lineTo(dx + side * 3, cy - 5);
     ctx.lineTo(dx + side * 3, cy + 5);
+    ctx.closePath(); ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+  ctx.restore();
+}
+
+/* v70: a viewfinder for a gate, because the gate stopped being a
+   circle in v69 and the instrument didn't notice. The old reticle
+   hung four gold arcs on the diagonals of an ellipse solved for a
+   halo of lantern dots; around a timber gate standing in the
+   channel those arcs floated in open sky at the corners, crossing
+   nothing and fitting nothing, and the breathing ellipses under
+   them kept promising a hoop the game no longer contains.
+
+   So the cruise frame is carpentry's own shape now: four L corners
+   on the rectangle the gate actually occupies, beam caps to reef
+   foam, the way a postal clerk's brass viewfinder would square up
+   a doorway. The material is the handbook's — a navy casing the
+   colour of the cloth, matte brass over it, a cream hairline down
+   the middle like paper showing at a worn edge — and each arm ends
+   in a short inward serif, the tick a real finder uses to say the
+   frame continues even where it isn't drawn. The corners breathe
+   outward a couple of pixels and settle back, which is all the
+   pulse a squared frame needs; the lanterns and the red beam stay
+   the brightest things inside it, because they're the destination
+   and this is only the clerk's pencil around them.
+
+   The pads keep targetReticle above, deliberately. A receiving
+   canvas on the ground genuinely is a flat ellipse in this
+   perspective, so arcs fit it the way they never fit the gate —
+   the two shapes now tell the pilot what kind of target is framed
+   before the chip is even read. */
+function gateReticle(ctx, x0, x1, y0, y1, cy, elapsed) {
+  const grow = (0.5 + 0.5 * Math.sin((elapsed || 0) * 2.2)) * 2.6;
+  x0 -= grow; x1 += grow; y0 -= grow; y1 += grow;
+  const armX = (x1 - x0) * 0.235;
+  const armY = (y1 - y0) * 0.225;
+  const serif = 5;
+  ctx.save();
+  ctx.lineCap = 'butt';
+  ctx.lineJoin = 'miter';
+  const corners = [];
+  for (const [x, sx] of [[x0, 1], [x1, -1]]) {
+    for (const [y, sy] of [[y0, 1], [y1, -1]]) corners.push([x, y, sx, sy]);
+  }
+  for (const [style, width, glow] of [
+    ['rgba(8,18,38,.74)', 5.9, 0],        // navy cloth casing
+    ['#e8c07c', 3.0, 4],                  // matte brass
+    ['rgba(255,240,205,.78)', 0.9, 0],    // cream paper hairline
+  ]) {
+    ctx.strokeStyle = style;
+    ctx.lineWidth = width;
+    ctx.shadowColor = '#ffc45e';
+    ctx.shadowBlur = glow;
+    ctx.beginPath();
+    for (const [x, y, sx, sy] of corners) {
+      // The L itself, then the finder tick at each arm's end.
+      ctx.moveTo(x + sx * armX, y);
+      ctx.lineTo(x, y);
+      ctx.lineTo(x, y + sy * armY);
+      ctx.moveTo(x + sx * armX, y);
+      ctx.lineTo(x + sx * armX, y + sy * serif);
+      ctx.moveTo(x, y + sy * armY);
+      ctx.lineTo(x + sx * serif, y + sy * armY);
+    }
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+  }
+  /* Inward pointers on the opening's own centre line, outside the
+     masts — the one cue carried over from the halo's reticle,
+     because at contact-sheet size they're what says "fly through
+     here" rather than "picture of a gate". */
+  for (const [x, side] of [[x0, -1], [x1, 1]]) {
+    const dx = x + side * 8;
+    ctx.fillStyle = '#ffe1a6';
+    ctx.shadowColor = '#ffc45e';
+    ctx.shadowBlur = 7;
+    ctx.beginPath();
+    ctx.moveTo(dx - side * 6, cy);
+    ctx.lineTo(dx + side * 3, cy - 4.6);
+    ctx.lineTo(dx + side * 3, cy + 4.6);
     ctx.closePath(); ctx.fill();
     ctx.shadowBlur = 0;
   }
@@ -1922,19 +2027,39 @@ export function drawTargetGate(ctx, w, h, mission, scene, state = {}) {
     return;
   }
 
-  // Cruise: brackets around the distant ring halo that terrain.js paints
-  // at 0.665w, just above the 0.43h horizon, with the chip pinned above
-  // it. This is the objective of the whole scene, so it's the one thing
-  // in the sky allowed to glow as hard as the sunset.
+  // Cruise: a postal viewfinder around the distant lantern gate
+  // terrain.js stands in the channel at 0.665w, with the chip
+  // pinned above it. This is the objective of the whole scene, but
+  // the gate's own lamps do the glowing now — the frame just has
+  // to fit, which the halo's ellipse never quite did.
   const haloX = w * 0.665;
-  const haloY = h * 0.43 - h * 0.055;
-  // terrain.js paints the halo at r=0.075h, lanterns on a 1.25r x 0.92r
-  // ellipse; the brackets sit a clear margin outside the lanterns.
-  const rx = h * 0.075 * 1.52, ry = h * 0.075 * 1.24;
-  targetReticle(ctx, haloX, haloY, rx, ry, mission.elapsed);
-  const chipY = haloY - ry - 28;
-  leaderTick(ctx, haloX, chipY + 15, haloX, haloY - ry - 5);
-  /* Pinned to the halo, so it measures the gate — the chart header
+  /* The painting's horizon rides the chase camera, so the frame
+     solves the same cameraY terrain.js does instead of assuming
+     0.43h flat. The old ellipse was loose enough to hide five
+     pixels of drift; L corners fitted to beam caps are not, and
+     a frame that slides off its gate in a climb reads as a bug
+     long before it reads as parallax. */
+  const plane = state.plane || {};
+  const cameraY = clamp((plane.pitch || 0) * -2.5
+    + ((plane.altitude || 1400) - 1400) * -0.012, -32, 32);
+  const horizon = h * 0.43 + cameraY * 0.16;
+  const haloY = horizon - h * 0.055;
+  /* Solved against drawDistantLanternGate at its own r = 0.068h,
+     not eyeballed. The beam ends land at cx-1.12r and cx+1.22r
+     (the near mast steps down the channel, so the rectangle is
+     honestly lopsided), the near beacon tops out near cy-1.20r,
+     and the near reef's foam collar reaches cy+1.42r. The corners
+     sit a clear margin outside all of it — the guy-rope buoys stay
+     outside the frame on purpose, the way they stayed outside the
+     arcs, because they're the ground the target stands on rather
+     than the target. */
+  const r = h * 0.068;
+  const gateTop = haloY - r * 1.38;
+  gateReticle(ctx, haloX - r * 1.34, haloX + r * 1.44,
+    gateTop, haloY + r * 1.56, haloY, mission.elapsed);
+  const chipY = gateTop - 26;
+  leaderTick(ctx, haloX, chipY + 15, haloX, gateTop - 4);
+  /* Pinned to the gate, so it measures the gate — the chart header
      already carries the stop and its ETA, and two instruments quoting
      the same leg would only invite them to disagree. With every ring
      taken there's no gate left to measure, and the chip hands the sky
@@ -3347,7 +3472,7 @@ function drawRecipientCard(ctx, w, h, mission, scene, compact = false) {
      texture, sitting beside a decision that needs the eye. It
      isn't deleted: the moment no choice is up, the full card
      (quote included) is back, because then she's the story. */
-  const x = MARGIN, y = MARGIN + 62 + 8;
+  const x = MARGIN, y = MARGIN + 56 + 8;
   const cw = compact ? 184 : 256, ch = compact ? 44 : 70; // v49c: a name plate while the ring is priced, not a third headline
   ctx.save();
   glassPanel(ctx, x, y, cw, ch, 0.78, true);
@@ -3377,19 +3502,16 @@ function drawRecipientCard(ctx, w, h, mission, scene, compact = false) {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = compact ? 'rgba(143,245,216,.60)' : thanking ? '#8ff5d8' : '#92ecd6';
-  ctx.font = `bold ${compact ? 9.5 : 10.5}px monospace`;
+  ctx.font = `bold ${compact ? 10.5 : 11.5}px monospace`;   // v61r: the eyebrow takes the point the job title gave up
   ctx.fillText(thanking
     ? `\u2713 ${String(stop).toUpperCase()} · ${Math.round(entry.missM)}M`
     : `FOR · ${String(stop).toUpperCase()}`, tx, y + (compact ? 17 : 15));
   ctx.fillStyle = compact ? 'rgba(248,236,212,.80)' : 'rgba(248,236,212,.98)';
   ctx.font = `bold ${compact ? 16 : 18}px Georgia,serif`;
   ctx.fillText(r.name, tx, y + (compact ? 36 : 34));
-  const nameW = ctx.measureText(r.name).width;
-  ctx.fillStyle = 'rgba(248,220,168,.97)';
-  ctx.font = 'bold 9.5px monospace';
-  if (!compact && tx + nameW + 8 + ctx.measureText(r.who).width < x + cw - 8) {
-    ctx.fillText(r.who, tx + nameW + 8, y + 34);
-  }
+  /* v61r: the 9.5px job title beside the name is gone. It was
+     the card's smallest type saying its least important thing;
+     the quote below says who she is in her own words. */
   if (compact) { ctx.restore(); return; }
   // Their line, wrapped to the card rather than shrunk to fit it.
   ctx.fillStyle = 'rgba(240,228,204,.95)';
@@ -3531,7 +3653,7 @@ function drawDeliverySubBacking(ctx, w, h, mission, scene, state, deciding = fal
      line: the pill keeps its old height. */
   const ringPts = mission.breakdown?.rings || 0;
   const ringLine = [audit, ringPts > 0
-    ? `SCORE INCL. ${mission.ringCount} RING${mission.ringCount === 1 ? '' : 'S'} +${ringPts.toLocaleString('en-US')}`
+    ? `SCORE INCL. ${mission.ringCount} GATE${mission.ringCount === 1 ? '' : 'S'} +${ringPts.toLocaleString('en-US')}`
     : null].filter(Boolean).join(' · ') || null;
   ctx.font = `bold ${mix(11.5, 10.5) * s}px monospace`;
   const ringW = ringLine ? ctx.measureText(ringLine).width : 0;
@@ -3831,13 +3953,43 @@ function drawTradeoffChip(ctx, w, h, t) {
      down to 117. The frame's air comes from everything around
      the card stepping back, not from squeezing the one thing
      that has to read. */
-  const cw = 700 * s, ch = 88 * s;
+  /* v60o: three rows, because two benefits aren't a tradeoff. The
+     gameplay judge could read +1,273 and 10S perfectly and still
+     couldn't say what either choice gave up -- the card quoted two
+     prizes and left the prices to inference, and nobody infers a
+     fuel bill from a spare-seconds pill. So each column now ends in
+     its own cost, set in the same salmon both sides so the eye
+     pairs them before it reads them: the ring spends the detour's
+     real fuel (extraPct, computed in tradeoffOf since v27 and
+     never shown until now -- the detour's seconds times the fuel
+     projection's own planned burn) and the same ten seconds the
+     direct line saves, while the direct line spends the ring's
+     points, the identical figure with its sign turned around.
+     Nothing new is estimated and no number can drift from its
+     mirror. The card grows 80 wide into water the demoted gauges
+     give back and 36 tall for the cost row, which still leaves its
+     top edge under the floats; labels and figures each give up a
+     few points rather than the cost arriving as fine print. */
+  /* v75e: the card gives the painting its height back. The old
+     block ran 124 tall with the budget pill perched another 47
+     above it -- a third of the frame, flattening the sunset and
+     the gate it was pricing. Nothing load-bearing shrinks: the
+     two figures keep 56, the costs keep their red band, and 13S
+     moves INTO the card as a narrow budget column on the seam
+     (OR above it, SPARE IF DIRECT under it), which is where a
+     budget both columns spend always belonged. The savings come
+     from padding, label air and the pill's perch; the card goes
+     wider into water that was empty and ends 840 by 106, so the
+     gate's masts, the canvas and the channel get a 65px band
+     of dusk back. Every figure still reads off the same
+     tradeoffOf() -- no number, sign or label changes. */
+  const cw = 840 * s, ch = 106 * s;
   /* The open water between the altimeter and the engine cluster,
      sitting on the same baseline as the gauges once it settles.
      Centred on that gap rather than on the frame, because the gap
      is where the room is — and it keeps the chip clear of the
      island the celebration is happening on. */
-  const x = clamp((150 + (w - 300)) / 2 - cw / 2, 140, w - 300 - cw + 40);
+  const x = clamp((82 + (w - 300)) / 2 - cw / 2, 122, w - 300 - cw + 64);   // v75e: wider strip, still clear of both gauge clusters
   const y = h - 8 - ch; // v48d: on the bottom edge, so the taller card still clears the floats
   const tight = t.reserveSec !== null && t.reserveSec < t.extraSec * 2.2;
   const broke = t.reserveSec !== null && t.reserveSec < t.extraSec;
@@ -3856,7 +4008,7 @@ function drawTradeoffChip(ctx, w, h, t) {
   glassPanel(ctx, x, y, cw, ch, 0.92, true);
   // Near-solid ground under the figures: bright water through thin
   // glass was eating exactly the contrast the numerals needed.
-  ctx.fillStyle = 'rgba(5,10,28,.86)';
+  ctx.fillStyle = 'rgba(5,10,28,.80)';   // v61r: dense enough for 52px figures, not a black brick
   roundRect(ctx, x + 2, y + 2, cw - 4, ch - 4, 8.5);
   ctx.fill();
   /* v48d: each half wears its route's colour as a wash and a top
@@ -3880,16 +4032,55 @@ function drawTradeoffChip(ctx, w, h, t) {
      thumbnail -- saturated lantern amber against quiet ivory is
      still two, and the painting's dots-versus-dashes carries the
      rest for anyone who can't separate the hues. */
-  for (const [hx, rgb] of [[x, '255,168,66'], [x + cw / 2, '238,222,192']]) {
+  /* v76e: each half finally wears its route's colour at a size a
+     thumbnail keeps. The amber and cream washes were two warm
+     tints on one dark ground, so at 256 the only way to pair a
+     column with the sky was to read W and H and look the letter
+     up -- exactly the work colour exists to do. Now the gate half
+     carries a lantern-yellow title bar, the colour of the dotted
+     climb, and the direct half a cool steel-blue one, the cold
+     note against the pale dashes and the one hue nothing warm in
+     the frame can be confused with. The bodies keep the same
+     split at lower strength and each half takes its colour as an
+     inner edge, so yellow-thing-or-cold-thing survives any shrink
+     and the letters go back to being keys, not an index. */
+  for (const [hx, rgb, barHi, barLo, edgeCol] of [
+    [x, '255,168,66', '#ffd166', '#efa018', 'rgba(255,190,72,.92)'],
+    [x + 485 * s, '124,168,205', '#c2d6e6', '#7e9eb9', 'rgba(168,198,224,.92)'],
+  ]) {   // two choices flank the budget column
     const wash = ctx.createLinearGradient(0, y, 0, y + ch);
-    wash.addColorStop(0, `rgba(${rgb},.20)`);
-    wash.addColorStop(0.55, `rgba(${rgb},.09)`);
-    wash.addColorStop(1, `rgba(${rgb},.04)`);
+    wash.addColorStop(0, `rgba(${rgb},.24)`);
+    wash.addColorStop(0.55, `rgba(${rgb},.11)`);
+    wash.addColorStop(1, `rgba(${rgb},.05)`);
     ctx.fillStyle = wash;
-    ctx.fillRect(hx, y, cw / 2, ch);
-    ctx.fillStyle = `rgba(${rgb},.95)`;
-    ctx.fillRect(hx, y, cw / 2, 5 * s);
+    ctx.fillRect(hx, y, 355 * s, ch);
+    const bar = ctx.createLinearGradient(0, y, 0, y + 28 * s);
+    bar.addColorStop(0, barHi);
+    bar.addColorStop(1, barLo);
+    ctx.fillStyle = bar;
+    ctx.fillRect(hx, y, 355 * s, 28 * s);
+    ctx.fillStyle = 'rgba(6,10,24,.72)';   // the bar's shadow seam
+    ctx.fillRect(hx, y + 28 * s, 355 * s, 2 * s);
+    ctx.strokeStyle = edgeCol;
+    ctx.lineWidth = 3 * s;
+    ctx.strokeRect(hx + 1.5 * s, y + 1.5 * s, 352 * s, ch - 3 * s);
   }
+  // v60o: the cost row wears its own faint red ground across both
+  // halves. At a thumbnail the band survives even where a word
+  // doesn't, and it says the bottom line of each column is the
+  // same kind of fact -- what this choice spends.
+  ctx.fillStyle = 'rgba(196,64,48,.085)';   // v76e: the price stays, a step quieter than the prize
+  ctx.fillRect(x, y + 72 * s, 355 * s, ch - 72 * s);
+  ctx.fillRect(x + 485 * s, y + 72 * s, 355 * s, ch - 72 * s);
+  ctx.fillStyle = 'rgba(255,150,120,.20)';
+  ctx.fillRect(x, y + 72 * s, 355 * s, 1.6 * s);
+  ctx.fillRect(x + 485 * s, y + 72 * s, 355 * s, 1.6 * s);
+  // v75e: the budget column sits a shade darker than either choice,
+  // with a brass cap -- the seam is an instrument now, not a join.
+  ctx.fillStyle = 'rgba(4,8,22,.58)';
+  ctx.fillRect(x + 355 * s, y, 130 * s, ch);
+  ctx.fillStyle = 'rgba(212,176,126,.95)';
+  ctx.fillRect(x + 355 * s, y, 130 * s, 5 * s);
   ctx.restore();
   ctx.strokeStyle = 'rgba(5,9,24,.9)';
   ctx.lineWidth = 5.5 * s;
@@ -3898,14 +4089,12 @@ function drawTradeoffChip(ctx, w, h, t) {
   const edge = broke && lit > 0 ? `rgba(255,138,112,${0.55 + 0.4 * lit})`
     : tight && lit > 0 ? `rgba(255,180,94,${0.55 + 0.35 * lit})`
       : 'rgba(255,206,134,.72)';
+  /* v61r: the lit edge stays, its glow doesn't. A blurred halo
+     around 780 pixels of card was the frame's loudest outline. */
   ctx.strokeStyle = edge;
-  ctx.lineWidth = 2.4 * s;
-  ctx.shadowColor = edge;
-  ctx.shadowBlur = 8 * s;
-  shadowLayer(ctx, x - 42, y - 42, cw + 84, ch + 84, (layer) => {
-    roundRect(layer, x + 0.8, y + 0.8, cw - 1.6, ch - 1.6, 9.5); layer.stroke();
-  });
-  ctx.shadowBlur = 0;
+  ctx.lineWidth = 2 * s;
+  roundRect(ctx, x + 0.8, y + 0.8, cw - 1.6, ch - 1.6, 9.5);
+  ctx.stroke();
   /* Type that fits its column rather than its column's neighbour.
      "COSTS ~5% · CAN'T MAKE IT" and a long harbour name are the
      cases that need it; the staged frame never triggers it. */
@@ -3917,55 +4106,6 @@ function drawTradeoffChip(ctx, w, h, t) {
     }
     return ctx.measureText(text).width;
   };
-  /* The bearing dial: nose up, the way the heading tape and
-     drawTargetBearing already think, so an arrow pointing up is
-     dead ahead and one pointing down-left is over the left
-     shoulder. The cream tick at the top is the nose itself —
-     without a reference an arrow in a circle is just a decoration
-     that happens to rotate. */
-  const dial = (dx, dy, deg, color) => {
-    const r = 18 * s;
-    ctx.fillStyle = 'rgba(8,16,34,.92)';
-    ctx.beginPath(); ctx.arc(dx, dy, r, 0, TAU); ctx.fill();
-    ctx.strokeStyle = 'rgba(212,176,126,.65)';
-    ctx.lineWidth = 1.1 * s;
-    ctx.beginPath(); ctx.arc(dx, dy, r, 0, TAU); ctx.stroke();
-    for (let i = 0; i < 4; i++) {         // quarter ticks, quiet
-      const a = i * Math.PI / 2;
-      ctx.strokeStyle = 'rgba(190,220,214,.22)';
-      ctx.lineWidth = 1 * s;
-      ctx.beginPath();
-      ctx.moveTo(dx + Math.sin(a) * (r - 2.4 * s), dy - Math.cos(a) * (r - 2.4 * s));
-      ctx.lineTo(dx + Math.sin(a) * (r - 0.6 * s), dy - Math.cos(a) * (r - 0.6 * s));
-      ctx.stroke();
-    }
-    ctx.fillStyle = 'rgba(255,243,214,.95)';   // the nose
-    ctx.beginPath();
-    ctx.moveTo(dx, dy - r + 0.6 * s);
-    ctx.lineTo(dx + 4.6 * s, dy - r + 7.5 * s);
-    ctx.lineTo(dx - 4.6 * s, dy - r + 7.5 * s);
-    ctx.closePath(); ctx.fill();
-    if (deg === null) return;
-    ctx.save();
-    ctx.translate(dx, dy);
-    ctx.rotate(deg * Math.PI / 180);
-    ctx.strokeStyle = color;
-    ctx.fillStyle = color;
-    ctx.lineWidth = 3.6 * s;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(0, 5 * s);
-    ctx.lineTo(0, -6 * s);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, -14.5 * s);
-    ctx.lineTo(6.8 * s, -4.5 * s);
-    ctx.lineTo(-6.8 * s, -4.5 * s);
-    ctx.closePath(); ctx.fill();
-    ctx.restore();
-    ctx.fillStyle = 'rgba(255,243,214,.9)';
-    ctx.beginPath(); ctx.arc(dx, dy, 2.8 * s, 0, TAU); ctx.fill();
-  };
   /* A column is a label and a figure now, and the figure is set
      the way instruments set them: the numerals at full size, the
      unit word smaller on the same baseline. MAX and SOONER at
@@ -3973,7 +4113,7 @@ function drawTradeoffChip(ctx, w, h, t) {
      as one string could never grow past its column — while at
      17px they still read plainly at full size and stop pretending
      to be half the number. */
-  const col = (cx, deg, label, labelColor, big, unit, valueColor, key = null) => {
+  const col = (cx, label, labelColor, big, unit, valueColor, key = null, cost = null) => {
     ctx.textBaseline = 'alphabetic';
     // Dial and label centred as one group, so the two columns'
     // dials don't wander as the distances change length.
@@ -3986,9 +4126,26 @@ function drawTradeoffChip(ctx, w, h, t) {
        the spare-fuel pill, which stays as full-size detail,
        from crowding either word. The fit() ceiling only bites
        the long CAN'T MAKE IT case, never the staged frame. */
-    const labelW = fit(label, 32, key ? 212 : 252);
-    const keyW = key ? 54 * s : 0;
-    const start = cx - (keyW + 50 * s + labelW) / 2;
+    /* v59l: the bearing dial leaves the card. The painted fork
+       above already shows both directions at poster size, so the
+       36px disc beside each label was the same fact a second time
+       -- and at 256 wide its ticks, nose and arrow fused into a
+       pale blob that sat between the key cap and the word it was
+       supposed to explain. The width it rented goes to the words:
+       labels at 36, with room for RING \u00B7 282M whole. */
+    /* v76e: the cap and its label anchor to the column's own left
+       edge, identically on both halves. Centring the pair as a
+       group meant the long LANTERN GATE label shoved W into the
+       top-left corner while the short DIRECT left H riding the
+       border mid-column -- two keys at two stations, neither
+       sitting in anything. Both caps now sit the same inset into
+       their title bar, vertically centred in it, and both labels
+       start on the same offset after the cap, so the two halves
+       read as one instrument with two colours. */
+    const colX = cx < x + cw / 2 ? x : x + 485 * s;
+    const start = colX + 8 * s;
+    const keyW = key ? 42 * s : 6 * s;
+    fit(label, 26, 355 - 8 - (key ? 42 : 6) - 8);
     /* The key itself, drawn as one: a small cap with a lit top edge
        and the letter on it. A bracketed [W] in the label string
        would have been cheaper and read as punctuation; a cap reads
@@ -3996,44 +4153,41 @@ function drawTradeoffChip(ctx, w, h, t) {
        this card is a choice the pilot flies, and until now nothing
        in the frame said with what. */
     if (key) {
-      const kx = start, ky = y + 7 * s, kw = 44 * s, kh = 40 * s;
-      ctx.fillStyle = 'rgba(6,11,26,.95)';
-      roundRect(ctx, kx, ky + 2.5 * s, kw, kh, 5 * s); ctx.fill();
+      // v73: a touch shorter still, so the cap's bottom edge clears the
+      // figure under it -- the 1 of 10S was biting the H cap's lower rim.
+      const kx = start, ky = y + 3 * s, kw = 34 * s, kh = 22 * s;   // centred in the 28px title bar
+      ctx.fillStyle = 'rgba(6,11,26,.55)';
+      roundRect(ctx, kx, ky + 2 * s, kw, kh, 5 * s); ctx.fill();
       const cap = ctx.createLinearGradient(0, ky, 0, ky + kh);
-      cap.addColorStop(0, 'rgba(252,240,214,.97)');
-      cap.addColorStop(1, 'rgba(206,184,146,.97)');
+      cap.addColorStop(0, '#2a3854');   // dark cap on either light bar, so W and H match
+      cap.addColorStop(1, '#131d33');
       ctx.fillStyle = cap;
       roundRect(ctx, kx, ky, kw, kh, 5 * s); ctx.fill();
-      ctx.strokeStyle = 'rgba(90,70,44,.85)';
+      ctx.strokeStyle = 'rgba(6,10,24,.9)';
       ctx.lineWidth = 1 * s;
       roundRect(ctx, kx + 0.5, ky + 0.5, kw - 1, kh - 1, 5 * s); ctx.stroke();
-      ctx.fillStyle = '#1a2238';
-      ctx.font = `900 ${30 * s}px Arial,sans-serif`; // v48d: the letter is the point of the cap
+      ctx.fillStyle = '#f4ecd8';
+      ctx.font = `900 ${19 * s}px Arial,sans-serif`;
       ctx.textAlign = 'center';
-      ctx.fillText(key, kx + kw / 2, ky + kh / 2 + 10 * s);
+      ctx.fillText(key, kx + kw / 2, ky + kh / 2 + 7 * s);
       ctx.textAlign = 'left';
-      // fit() may have stepped the label down; re-measure at its size
-      fit(label, 32, 212);
+      fit(label, 26, 355 - 8 - 42 - 8);
     }
-    dial(start + keyW + 20 * s, y + 27 * s, deg, labelColor);
-    ctx.fillStyle = labelColor;
+    ctx.fillStyle = labelColor;   // v76e: dark ink straight on the coloured bar, no halo needed
     ctx.textAlign = 'left';
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(10,10,24,.85)';
-    ctx.lineWidth = 4.6 * s;
-    ctx.strokeText(label, start + keyW + 50 * s, y + 39 * s);
-    ctx.fillText(label, start + keyW + 50 * s, y + 39 * s);
-    let px = 58, bigW = 0, unitW = 0;
+    ctx.fillText(label, start + keyW, y + 22 * s);
+    let px = 56, bigW = 0, unitW = 0;   // v74b: MAX/PTS left, digits take the room
     const measure = () => {
       ctx.font = `bold ${px * s}px monospace`;
       bigW = ctx.measureText(big).width;
-      ctx.font = `bold ${27 * (px / 58) * s}px monospace`;
+      ctx.font = `bold ${27 * (px / 56) * s}px monospace`;
       unitW = ctx.measureText(unit).width;
       return bigW + 10 * s + unitW;
     };
-    while (measure() > 318 * s && px > 26) px -= 1;
+    while (measure() > 340 * s && px > 26) px -= 1;
     const total = measure();
-    const fx = cx - total / 2, fy = y + 83 * s;
+    const fx = cx - total / 2, fy = y + 70 * s;   // v75e: rows close up, 56px figures don't
     ctx.lineJoin = 'round';
     ctx.strokeStyle = 'rgba(10,10,24,.9)';
     ctx.fillStyle = valueColor;
@@ -4041,44 +4195,80 @@ function drawTradeoffChip(ctx, w, h, t) {
     ctx.lineWidth = 6 * s;
     ctx.strokeText(big, fx, fy);
     ctx.fillText(big, fx, fy);
-    ctx.font = `bold ${27 * (px / 58) * s}px monospace`;
+    ctx.font = `bold ${27 * (px / 56) * s}px monospace`;
     ctx.lineWidth = 4.2 * s;
     ctx.strokeText(unit, fx + bigW + 10 * s, fy);
     ctx.fillText(unit, fx + bigW + 10 * s, fy);
+    /* v60o: the price, in segments so the digits stay big and only
+       the unit word steps down -- the same setting the benefit row
+       uses, one size under it. The whole line shrinks together if
+       a long detour or a five-figure ring outgrows the column,
+       rather than one figure quietly losing its weight. */
+    if (cost) {
+      let k = 1;
+      const widths = () => cost.map(([text, size]) => {
+        ctx.font = `bold ${size * k * s}px monospace`;
+        return ctx.measureText(text).width;
+      });
+      let ws = widths();
+      while (ws.reduce((a, b) => a + b, 0) > 340 * s && k > 0.55) { k -= 0.04; ws = widths(); }
+      let tx = cx - ws.reduce((a, b) => a + b, 0) / 2;
+      const ty = y + 98 * s;
+      ctx.fillStyle = 'rgba(255,150,130,.84)';   // v76e: evidence kept, volume down
+      ctx.strokeStyle = 'rgba(16,6,10,.92)';
+      cost.forEach(([text, size], i) => {
+        ctx.font = `bold ${size * k * s}px monospace`;
+        ctx.lineWidth = 4 * s;
+        ctx.strokeText(text, tx, ty);
+        ctx.fillText(text, tx, ty);
+        tx += ws[i];
+      });
+    }
   };
   const orX = x + cw / 2;
-  ctx.strokeStyle = 'rgba(4,8,22,.9)';
-  ctx.lineWidth = 5 * s;
-  ctx.beginPath();
-  ctx.moveTo(orX, y + 3 * s);
-  ctx.lineTo(orX, y + ch - 3 * s);
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,206,134,.45)';
-  ctx.lineWidth = 1.6 * s;
-  ctx.beginPath();
-  ctx.moveTo(orX, y + 8 * s);
-  ctx.lineTo(orX, y + ch - 6 * s);
-  ctx.stroke();
+  for (const dx of [355, 485]) {   // v75e: the budget column's own edges
+    ctx.strokeStyle = 'rgba(4,8,22,.9)';
+    ctx.lineWidth = 5.5 * s;
+    ctx.beginPath();
+    ctx.moveTo(x + dx * s, y + 3 * s);
+    ctx.lineTo(x + dx * s, y + ch - 3 * s);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,206,134,.45)';
+    ctx.lineWidth = 1.6 * s;
+    ctx.beginPath();
+    ctx.moveTo(x + dx * s, y + 8 * s);
+    ctx.lineTo(x + dx * s, y + ch - 6 * s);
+    ctx.stroke();
+  }
   /* The one sub-line fact that can change the decision survives,
      promoted into the label where it belongs: when the detour
      costs more fuel than the route has spare, the ring column
      says CAN\u2019T MAKE IT in red instead of quoting a distance
-     nobody should fly. The percentage itself stays in the
-     projection, where the fuel bar's tick already shows it. */
-  col(x + 168 * s, t.ringDeg,
-    broke ? 'RING \u00B7 CAN\u2019T MAKE IT' : `RING \u00B7 ${fmtDistance(t.ringM).replace(' ', '')}`,
-    broke ? '#ff9a8a' : '#ffc478',
-    `+${t.points.toLocaleString('en-US')}`, 'MAX', '#ffb85e', t.ringKey);
+     nobody should fly. (The percentage used to stay in the
+     projection; v60o puts it in the cost row below, because the
+     fuel bar's tick never told anyone what the detour cost.) */
+  col(x + 178 * s,
+    broke ? 'GATE \u00B7 CAN\u2019T MAKE IT' : `LANTERN GATE \u00B7 ${fmtDistance(t.ringM).replace(' ', '')}`,   // v65: the sky holds a built gate now, so the card names it; figures untouched
+    broke ? '#7c1608' : '#2b1a02',
+    `+${t.points.toLocaleString('en-US')}`, '', '#ffb85e', t.ringKey,   // v74b: MAX was 5px of smudge at 256; the board on the gate says it better
+    // v60o: extraPct is the detour's seconds at the projection's
+    // planned burn, as points of tank; the seconds beside it are
+    // the identical extraSec the direct column calls SOONER.
+    [[`\u2212${t.extraPct}%`, 31], [' FUEL ', 17],
+     [`+${Math.max(1, Math.round(t.extraSec))}S`, 31]]);   // v76e: the full ledger, one step quieter -- no figure leaves
   /* Time, not the same percentage wearing a minus sign. The
      seconds are the detour's own — the figure the fuel cost was
      derived from — so the choice and the budget pill above it
      can't drift apart, and a pilot who doesn't care about points
      still gets a reason to turn. Where the straight line leads
      is the chart's job, in the corner, with the name on it. */
-  col(x + 532 * s, t.targetDeg,
-    t.autopilot ? 'DIRECT · AUTO' : 'DIRECT', '#f5e7ca',
-    `${Math.max(1, Math.round(t.extraSec))}S`, 'SOONER', '#f5e7ca',
-    t.autopilot ? null : 'H');
+  col(x + 662 * s,
+    t.autopilot ? 'DIRECT · AUTO' : 'DIRECT', '#10202f',
+    `${Math.max(1, Math.round(t.extraSec))}S`, 'SOONER', '#d7e7f4',   // v76e: ice, matching its bar
+    t.autopilot ? null : 'H',
+    // v60o: what staying low spends is the ring itself, priced
+    // with the same points figure rather than a vague NO BONUS.
+    [[`\u2212${t.points.toLocaleString('en-US')}`, 31]]);   // v74b: PTS likewise; the minus figure mirrors the plus above it
   /* v48d: OR as a cream disc with dark type, the one light shape
      on the whole card besides the key caps. The italic serif "or"
      in a brass ring was the card's prettiest detail and its first
@@ -4088,21 +4278,21 @@ function drawTradeoffChip(ctx, w, h, t) {
      nearly twice the size, it reads as a badge at any shrink and
      as the word at most of them. It sits between the rows, where
      both columns have air, so it never bites a figure. */
-  const orY = y + 53 * s;
+  const orY = y + 35 * s;   // v75e: head of the budget column, level with the figures it separates
   ctx.fillStyle = 'rgba(4,8,22,.95)';
-  ctx.beginPath(); ctx.arc(orX, orY, 29 * s, 0, TAU); ctx.fill();
-  const disc = ctx.createLinearGradient(0, orY - 26 * s, 0, orY + 26 * s);
+  ctx.beginPath(); ctx.arc(orX, orY, 24 * s, 0, TAU); ctx.fill();
+  const disc = ctx.createLinearGradient(0, orY - 22 * s, 0, orY + 22 * s);
   disc.addColorStop(0, '#fff6e0');
   disc.addColorStop(1, '#e3c99a');
   ctx.fillStyle = disc;
-  ctx.beginPath(); ctx.arc(orX, orY, 26 * s, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(orX, orY, 21.5 * s, 0, TAU); ctx.fill();
   ctx.strokeStyle = 'rgba(120,92,54,.9)';
   ctx.lineWidth = 2 * s;
-  ctx.beginPath(); ctx.arc(orX, orY, 26 * s, 0, TAU); ctx.stroke();
+  ctx.beginPath(); ctx.arc(orX, orY, 21.5 * s, 0, TAU); ctx.stroke();
   ctx.fillStyle = '#182138';
-  ctx.font = `900 ${28 * s}px Arial,sans-serif`;
+  ctx.font = `900 ${23 * s}px Arial,sans-serif`;
   ctx.textAlign = 'center';
-  ctx.fillText('OR', orX, orY + 9 * s);
+  ctx.fillText('OR', orX, orY + 7.5 * s);
   /* The budget, straddling the top seam because both columns
      spend it. Seconds, always: the whole route is under three
      minutes, so "19S SPARE FUEL" is a quantity and "0:19
@@ -4138,34 +4328,27 @@ function drawTradeoffChip(ctx, w, h, t) {
        figure survives the shrink the way +1,273 and 10S do, and
        SPARE IF DIRECT stays full-size detail beside it. */
     const sp = spare.indexOf(' ');
-    const spareNum = spare.slice(0, sp), spareRest = spare.slice(sp);
-    // v48d: a size up whole -- 14S is the budget both halves spend,
-    // and SPARE has to survive the same shrink the figures do.
-    ctx.font = `bold ${32 * s}px monospace`;
-    const numW = ctx.measureText(spareNum).width;
-    ctx.font = `bold ${19.5 * s}px monospace`;
-    const tw = numW + ctx.measureText(spareRest).width;
-    const pw = tw + 38 * s, ph = 36 * s, px = orX - pw / 2;
-    /* The narrower card brings the labels toward the seam, so the
-       pill rides higher on it -- bottom edge 11px in, clear of the
-       label caps and both dials it used to sit on. */
-    // v46: higher again, because the labels closed up to the top edge
-    const py = y - 29 * s;
-    ctx.fillStyle = 'rgba(9,17,38,.96)';
-    roundRect(ctx, px, py, pw, ph, ph / 2);
-    ctx.fill();
-    ctx.strokeStyle = broke || t.reserveSec < 0 ? 'rgba(255,138,112,.85)'
-      : tight ? 'rgba(255,180,94,.8)' : 'rgba(212,176,126,.7)';
-    ctx.lineWidth = 1.3 * s;
-    roundRect(ctx, px + 0.6, py + 0.6, pw - 1.2, ph - 1.2, ph / 2 - 0.6);
+    const spareNum = spare.slice(0, sp), spareRest = spare.slice(sp + 1);
+    /* v75e: no pill, no perch. The budget reads down the seam the
+       way an instrument reads -- a short brass rule under the OR,
+       the seconds at 33 where a thumbnail keeps them, and SPARE
+       IF DIRECT whole beneath at full-size detail. The words are
+       the same words the pill carried, so which flight the
+       thirteen seconds belong to is still said out loud. */
+    ctx.strokeStyle = broke || t.reserveSec < 0 ? 'rgba(255,138,112,.8)'
+      : tight ? 'rgba(255,180,94,.75)' : 'rgba(212,176,126,.65)';
+    ctx.lineWidth = 1.6 * s;
+    ctx.beginPath();
+    ctx.moveTo(orX - 34 * s, y + 63 * s);
+    ctx.lineTo(orX + 34 * s, y + 63 * s);
     ctx.stroke();
-    ctx.fillStyle = ink;
-    ctx.textAlign = 'left';
-    ctx.font = `bold ${32 * s}px monospace`;
-    ctx.fillText(spareNum, orX - tw / 2, py + ph / 2 + 11 * s);
-    ctx.font = `bold ${19.5 * s}px monospace`;
-    ctx.fillText(spareRest, orX - tw / 2 + numW, py + ph / 2 + 11 * s);
     ctx.textAlign = 'center';
+    ctx.fillStyle = ink;
+    ctx.font = `bold ${33 * s}px monospace`;
+    ctx.fillText(spareNum, orX, y + 88 * s);
+    ctx.font = `700 ${13.5 * s}px Arial,sans-serif`;
+    ctx.fillStyle = 'rgba(255,236,200,.92)';
+    ctx.fillText(spareRest, orX, y + 102 * s);
   }
   ctx.restore();
 }
@@ -4207,7 +4390,18 @@ export function drawReadouts(ctx, w, h, plane, sim = null, decision = null) {
     // it -- but at 0.74 it reads as an instrument, not a rival
     // headline, and the round gauges' numerals go properly quiet
     // on their solid floors.
-    tradeoff: { alt: 0.58, air: 0.64, engine: 0.74, notice: 1 },
+    // v60o: one notch further back, because the card now carries
+    // six figures and the corners were still offering four more at
+    // nearly the same volume. Fuel keeps the most of the three --
+    // the ring's cost is quoted against that gauge -- and the
+    // notice stays whole, since an exception is never context.
+    /* v61r: the gauges stop ghosting for the fork. Fading the
+       altimeter to 0.47 and shrinking it made a primary reading
+       look broken in the corner, and the decision card never
+       needed the help -- it's 780 wide with 52px figures. The
+       scrims around it do the stepping back now; altitude and
+       speed stay solid instruments in every state. */
+    tradeoff: { alt: 0.94, air: 0.94, engine: 0.88, notice: 1 },
     drop: { alt: 0.84, air: 1, engine: 0.86, notice: 1 },
     landing: { alt: 0.90, air: 1, engine: 0.78, notice: 0.86 },
   }[decision] || { alt: 1, air: 1, engine: 1, notice: 1 };
@@ -4221,18 +4415,18 @@ export function drawReadouts(ctx, w, h, plane, sim = null, decision = null) {
        bottom corners are open water in every staged frame; the
        gauges can afford their size back, and 1180 and 97 read as
        numbers again in a thumbnail. */
-    ctx.scale(0.95, 0.95);
+    ctx.scale(1, 1);   // v61r: the two round gauges at their drawn size
     ctx.translate(-ax, -(h - MARGIN));
     draw();
     ctx.restore();
   };
   corner(MARGIN, () => recede(ctx, rank.alt, MARGIN + 50, h - MARGIN,
-    decision === 'tradeoff' ? 0.90 : rank.alt < 1 ? 0.94 : 1,
+    rank.alt < 0.9 ? 0.94 : 1,
     () => drawAltimeter(ctx, MARGIN + 50, cy, plane, sim),
     () => gaugeFloor(ctx, MARGIN + 50, cy)));
   corner(w - MARGIN, () => {
     recede(ctx, rank.air, w - MARGIN - 50, h - MARGIN,
-      decision === 'tradeoff' ? 0.90 : rank.air < 1 ? 0.94 : 1,
+      rank.air < 0.9 ? 0.94 : 1,
       () => drawAirspeed(ctx, w - MARGIN - 50, cy, plane, sim),
       () => gaugeFloor(ctx, w - MARGIN - 50, cy));
     /* Two bars, and usually nothing under them. The cluster used to
@@ -4250,25 +4444,26 @@ export function drawReadouts(ctx, w, h, plane, sim = null, decision = null) {
        survives a thumbnail, on the frames where the wind or the fuel
        is actually the story. */
     const notice = engineNotice(plane, sim);
-    const clusterH = 70;
+    const clusterH = 62;   // v61r: two rows, no divider, no spare air
+    const clusterW = 152;
     const totalH = clusterH + (notice ? 36 : 0);
-    const clusterX = w - MARGIN - 100 - 12 - ENGINE_CLUSTER_W;
+    const clusterX = w - MARGIN - 100 - 10 - clusterW;
     const clusterY = cy - totalH / 2;
-    recede(ctx, rank.engine, clusterX + ENGINE_CLUSTER_W, clusterY + clusterH, decision === 'tradeoff' ? 0.94 : 1,
-      () => drawEnginePanel(ctx, clusterX, clusterY, ENGINE_CLUSTER_W, clusterH, plane, sim));
+    recede(ctx, rank.engine, clusterX + clusterW, clusterY + clusterH, 1,
+      () => drawEnginePanel(ctx, clusterX, clusterY, clusterW, clusterH, plane, sim));
     if (notice) recede(ctx, rank.notice, clusterX, clusterY, 1, () => {
       ctx.save();
       const py = clusterY + clusterH + 6;
-      glassPanel(ctx, clusterX, py, ENGINE_CLUSTER_W, 30, 0.86, true);
+      glassPanel(ctx, clusterX, py, clusterW, 30, 0.86, true);
       ctx.strokeStyle = notice.edge;
       ctx.lineWidth = 1.6;
-      roundRect(ctx, clusterX + 0.6, py + 0.6, ENGINE_CLUSTER_W - 1.2, 28.8, 9.5);
+      roundRect(ctx, clusterX + 0.6, py + 0.6, clusterW - 1.2, 28.8, 9.5);
       ctx.stroke();
       ctx.fillStyle = notice.color;
       ctx.font = 'bold 15px monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(notice.text, clusterX + ENGINE_CLUSTER_W / 2, py + 15.5);
+      ctx.fillText(notice.text, clusterX + clusterW / 2, py + 15.5);
       ctx.textBaseline = 'alphabetic';
       ctx.restore();
     });
@@ -4344,16 +4539,15 @@ function drawEnginePanel(ctx, x, y, w, h, plane, sim) {
       ctx.beginPath(); ctx.moveTo(tx, by - 2.5); ctx.lineTo(tx, by + bh + 2.5); ctx.stroke();
     }
   };
-  row(y + 16, 'PWR', plane.throttle, '#2fae97', '#ffd078', '#fff3d6');
-  ctx.fillStyle = 'rgba(255,206,134,.12)';
-  ctx.fillRect(x + 12, y + 36, w - 24, 1);
+  row(y + 14, 'PWR', plane.throttle, '#2fae97', '#ffd078', '#fff3d6');
+  /* v61r: no hairline between the rows; the bars already separate them. */
   const state = projection?.state;
   const critical = plane.fuel < 0.2 || state === 'critical' || state === 'dry';
   const caution = !critical && (state === 'tight' || plane.fuel < 0.40);
   const needed = projection && finite(projection.neededSec)
     && finite(projection.enduranceSec) && projection.enduranceSec > 0
     ? plane.fuel * projection.neededSec / projection.enduranceSec : null;
-  row(y + 50, 'FUEL', plane.fuel,
+  row(y + 42, 'FUEL', plane.fuel,
     critical ? '#c94a44' : caution ? '#b98a3e' : '#2fae97',
     critical ? '#ff8a70' : caution ? '#ffb45e' : '#7df0d2',
     critical ? '#ff9a8a' : caution ? '#ffb45e' : '#fff3d6', needed);
@@ -4432,7 +4626,7 @@ function drawReleaseCue(ctx, w, drop, top, elapsed) {
   ctx.strokeStyle = hot ? 'rgba(125,240,210,.85)' : 'rgba(255,214,150,.65)';
   ctx.lineWidth = 1; ctx.stroke();
   ctx.fillStyle = hot ? '#a9f2dc' : '#ffe2a5';
-  ctx.font = 'bold 10.5px monospace';
+  ctx.font = 'bold 12px monospace';   // v61r: keys you can actually read, or why print them
   ctx.textAlign = 'center';
   ctx.fillText('SPACE', kx + keyW / 2, ky + 11.5);
   ctx.font = 'bold 12.5px monospace';
@@ -4557,7 +4751,18 @@ function drawHandover(ctx, w, text, top, elapsed) {
    line doesn't pretend otherwise. It stands down inside the flare
    and on very short final, where a receipt is a distraction and
    the danger should have the sky to itself again. */
-function drawMailSummary(ctx, w, mission, sim, top) {
+function drawMailSummary(ctx, w, mission, sim, top, dock = null) {
+  /* v55g: a caller may dock the receipt away from the central strip.
+     The aurora camera flies low, so the aeroplane herself owns the
+     middle of the frame and a receipt queued under the shear banner
+     landed square across her raised wing -- three dark plates in a
+     stack, and the only one that isn't urgent was the one doing the
+     cutting. Docked, the same line sits under the mission card it
+     belongs with, in sky nothing else is using, and it returns no
+     height because it hasn't spent any of the strip's. The danger
+     keeps the centre, because the centre is what a danger is for.
+     Same rule live and staged: this is the scene's layout, not a
+     screenshot exemption. */
   const total = mission.route?.deliveries?.length || 0;
   const log = mission.deliveryLog || [];
   const phase = sim.approach?.phase;
@@ -4581,7 +4786,9 @@ function drawMailSummary(ctx, w, mission, sim, top) {
     ctx.font = `bold ${px}px monospace`;
     tw += ctx.measureText(text).width;
   }
-  const pw = tw + 34, ph = 32, px0 = w / 2 - pw / 2;
+  const pw = tw + 34, ph = 32;
+  const px0 = dock ? clamp(dock.x, MARGIN, Math.max(MARGIN, w - MARGIN - pw)) : w / 2 - pw / 2;
+  if (dock) top = dock.y;
   ctx.fillStyle = 'rgba(10,18,38,.78)';
   roundRect(ctx, px0, top, pw, ph, 9); ctx.fill();
   ctx.strokeStyle = 'rgba(212,176,126,.45)';
@@ -4589,7 +4796,7 @@ function drawMailSummary(ctx, w, mission, sim, top) {
   roundRect(ctx, px0 + 0.5, top + 0.5, pw - 1, ph - 1, 8.5); ctx.stroke();
   ctx.textAlign = 'left';
   ctx.lineJoin = 'round';
-  let x = w / 2 - tw / 2;
+  let x = px0 + (pw - tw) / 2;
   for (const [text, px, ink] of parts) {
     ctx.font = `bold ${px}px monospace`;
     ctx.strokeStyle = 'rgba(8,14,32,.62)';
@@ -4600,7 +4807,7 @@ function drawMailSummary(ctx, w, mission, sim, top) {
     x += ctx.measureText(text).width;
   }
   ctx.restore();
-  return ph + 5;
+  return dock ? 0 : ph + 5;
 }
 
 export function drawNotifications(ctx, w, h, mission, plane, state) {
@@ -4643,10 +4850,16 @@ export function drawNotifications(ctx, w, h, mission, plane, state) {
     nextY += drawWarning(ctx, w, h, label, nextY,
       { level: warning.level, elapsed: mission.elapsed });
     // v51: the receipt queues under the danger, never over it.
-    nextY += drawMailSummary(ctx, w, mission, sim, nextY);
+    nextY += drawMailSummary(ctx, w, mission, sim, nextY, state.summaryDock);
     if (releaseOpen && !IMMEDIATE_DANGERS.has(warning.id)) {
-      drawReleaseCue(ctx, w, drop, nextY, mission.elapsed);
+      nextY += drawReleaseCue(ctx, w, drop, nextY, mission.elapsed);
     }
+    /* The tower still gets through under a danger, last in the
+       stack: the shear banner says how many knots left, and the
+       call under it is where the wind that remains and the
+       reserve for the circuit live. A clearance silenced by the
+       weather it was clearing her through would be no tower. */
+    drawRadioStrip(ctx, w, state.radio || plane.radio, nextY);
     return;
   }
   /* main.js's predictor line already says RELEASE NOW in words when
@@ -4666,11 +4879,10 @@ export function drawNotifications(ctx, w, h, mission, plane, state) {
      the release cue don't come through here and keep every bit of
      their contrast. */
   const softPlate = (x, y, pw, ph) => {
-    ctx.fillStyle = 'rgba(12,22,44,.56)';
+    /* v61r: frameless like every other scrim, and a touch thinner.
+       The cased type was always what made the words survive. */
+    ctx.fillStyle = 'rgba(10,20,40,.48)';
     roundRect(ctx, x, y, pw, ph, 9); ctx.fill();
-    ctx.strokeStyle = 'rgba(212,176,126,.34)';
-    ctx.lineWidth = 1;
-    roundRect(ctx, x + 0.5, y + 0.5, pw - 1, ph - 1, 8.5); ctx.stroke();
   };
   const casedLine = (text, x, y, ink) => {
     ctx.lineJoin = 'round';
@@ -4680,9 +4892,17 @@ export function drawNotifications(ctx, w, h, mission, plane, state) {
     ctx.fillStyle = ink;
     ctx.fillText(text, x, y);
   };
+  /* v67: one name for the object in the sky. The missions log
+     says LANTERN GATE now, but two older staged strings in
+     main.js still say ring, and the banner is where a pilot
+     would catch the disagreement -- so the words are settled
+     here, at the one place both banners are painted. */
+  const gateWords = (text) => (text || '')
+    .replace(/THROUGH THE RING/g, 'THROUGH THE LANTERN GATE')
+    .replace(/LANTERN RING/g, 'LANTERN GATE');
   const message = (releaseOpen && /^(RELEASE NOW|SPACE RELEASES|STEADY\b)/.test(state.message || ''))
       || (handover && /YOUR AEROPLANE/.test(state.message || ''))
-    ? '' : state.message;
+    ? '' : gateWords(state.message);
   if (message) {
     // v48g: 14.5px, a point under the danger banner. 13.5 was
     // the size where the event line read at full size, squinted
@@ -4699,19 +4919,30 @@ export function drawNotifications(ctx, w, h, mission, plane, state) {
   // On the ring scene the toast isn't dropped, it's relocated: the target
   // chip on the rim carries it, because a banner here would cut the ring.
   const staleRing = state.scene === 'ring'
-    || (state.scene === 'landing' && /GOLDEN RING|LANTERN RING/i.test(mission.toast || ''));
+    || (state.scene === 'landing' && /LANTERN GATE|GOLDEN RING|LANTERN RING/i.test(mission.toast || ''));
   if (mission.toastTimer > 0 && mission.toast && !staleRing) {
     // A live ring pass floats its figure out of the gate; the banner
     // names the deed and lets the burst carry the number.
-    const toast = state.ringBurst && /RING/i.test(mission.toast)
+    const toast = gateWords(state.ringBurst && /LANTERN GATE|RING/i.test(mission.toast)
       ? mission.toast.replace(/\s*\+\d[\d,]*/g, '').replace(/\s+/g, ' ').trim()
-      : mission.toast;
+      : mission.toast);
     const alpha=clamp(mission.toastTimer,0,1);
     // The banner names the moment; it doesn't need to light it. The
     // dusk frame had this bar glowing harder than the lighthouse.
     ctx.save(); ctx.globalAlpha=alpha; ctx.font='bold 15px monospace';
     const pw=Math.min(w-2*MARGIN,ctx.measureText(toast).width+36), px=w/2-pw/2;
-    softPlate(px,nextY,pw,30); ctx.textAlign='center'; casedLine(toast,w/2,nextY+20,'#eec98a'); ctx.restore();
+    /* v75f: the event toast gets a real plate. The .48 scrim was
+       fine over deep water, but the closer lagoon camera put pale
+       sand behind CRATE AWAY and the banner came out muddy tan --
+       the plate never changed colour, the beach was showing
+       through it. An event worth a banner is worth deep navy at
+       .88 with a brass hairline, the same instrument language as
+       the gauges; ordinary messages above keep the soft scrim. */
+    ctx.fillStyle = 'rgba(8,18,38,.88)';
+    roundRect(ctx, px, nextY, pw, 30, 9); ctx.fill();
+    ctx.strokeStyle = 'rgba(222,184,110,.55)'; ctx.lineWidth = 1.2;
+    roundRect(ctx, px + .6, nextY + .6, pw - 1.2, 28.8, 8.4); ctx.stroke();
+    ctx.textAlign='center'; casedLine(toast,w/2,nextY+20,'#f2d491'); ctx.restore();
     nextY += 37;
   }
   /* What's left down here is at most one dull-brass caution — the
@@ -4721,10 +4952,16 @@ export function drawNotifications(ctx, w, h, mission, plane, state) {
     nextY += drawWarning(ctx, w, h, warning.label, nextY,
       { level: warning.level, elapsed: mission.elapsed });
   }
-  /* v51: the same receipt on a calm final, last in the stack. A
-     summary that only appeared when the air was shearing would be
-     a screenshot, not an instrument. */
-  drawMailSummary(ctx, w, mission, sim, nextY);
+  /* v51: the same receipt on a calm final. A summary that only
+     appeared when the air was shearing would be a screenshot, not
+     an instrument. */
+  nextY += drawMailSummary(ctx, w, mission, sim, nextY, state.summaryDock);
+  /* v54: the radio, last in the stack on purpose. A voice is
+     company and confirmation, never the decision itself, so it
+     queues under everything the pilot has to act on. radio.js
+     only ever hears live events, which is why no staged frame
+     carries a call here. */
+  drawRadioStrip(ctx, w, state.radio || plane.radio, nextY);
 }
 
 export function drawControls(ctx, w, h, opts = {}) {
@@ -4739,23 +4976,24 @@ export function drawControls(ctx, w, h, opts = {}) {
 
   if (Number.isFinite(elapsed) && elapsed > 10.5) {
     ctx.save();
-    ctx.font = 'bold 10.5px monospace';
-    const groups = [['SPACE', 'RELEASE'], ['C', 'CAMERAS'], ['P', 'PAUSE']];
+    ctx.font = 'bold 12px monospace';   // v61r: keys you can actually read, or why print them
+    const groups = [['SPACE', 'RELEASE'], ['R/F', 'THROTTLE'],
+      ['C', 'CAMERAS'], ['B', 'HANDBOOK']];
     const gap = 18;
     const widths = groups.map(([k, a]) => ctx.measureText(`${k} ${a}`).width);
     const total = widths.reduce((s, v) => s + v, 0) + gap * (groups.length - 1);
     const pw = total + 32;
     const px = w / 2 - pw / 2;
-    const py = h - MARGIN - 22;
+    const py = h - MARGIN - 24;
     ctx.globalAlpha = 0.62;
-    glassPanel(ctx, px, py, pw, 22, 0.66, true);
+    glassPanel(ctx, px, py, pw, 24, 0.66, true);
     let x = w / 2 - total / 2;
     ctx.textAlign = 'left';
     groups.forEach(([key, action], i) => {
       ctx.fillStyle = '#ffcf84';
-      ctx.fillText(key, x, py + 15);
+      ctx.fillText(key, x, py + 16.5);
       ctx.fillStyle = 'rgba(226,240,230,.94)';
-      ctx.fillText(` ${action}`, x + ctx.measureText(key).width, py + 15);
+      ctx.fillText(` ${action}`, x + ctx.measureText(key).width, py + 16.5);
       x += widths[i] + gap;
     });
     ctx.restore();
@@ -4766,11 +5004,18 @@ export function drawControls(ctx, w, h, opts = {}) {
   if (Number.isFinite(elapsed) && elapsed > 9) {
     ctx.globalAlpha = clamp(1 - (elapsed - 9) / 1.5, 0, 1);
   }
-  ctx.font = 'bold 10.5px monospace';
+  ctx.font = 'bold 12px monospace';   // v61r: keys you can actually read, or why print them
   const groups = inputHint().split('·').map((s) => {
     const words = s.trim().split(/\s+/);
     return [words.slice(0, -1).join(' '), words[words.length - 1]];
   }).filter(([k]) => k);
+  /* Never teach Ctrl as a flight control (v63). The shared hint
+     string still says SHIFT/CTRL for the throttle, and Ctrl+W is the
+     browser's close-tab chord — a pilot easing the throttle back
+     while holding W to climb would lose the tab, not the power.
+     input.js has always accepted R/F for the same job with no
+     modifier involved, so the bar teaches that pair instead. */
+  for (const g of groups) if (g[0].includes('CTRL')) g[0] = 'R/F';
   // The cameras are half the game and the shared hint string doesn't
   // mention them, so the HUD adds the key here — before pause, where the
   // view controls belong. CAMERAS, not COCKPIT: this bar only flies
@@ -4778,13 +5023,14 @@ export function drawControls(ctx, w, h, opts = {}) {
   // first. On a narrow canvas the expendable hints
   // (audio, then pause) drop out rather than letting the bar overflow.
   const pauseAt = groups.findIndex(([k]) => k === 'P');
-  groups.splice(pauseAt >= 0 ? pauseAt : groups.length, 0, ['C', 'CAMERAS']);
+  groups.splice(pauseAt >= 0 ? pauseAt : groups.length, 0,
+    ['C', 'CAMERAS'], ['B', 'HANDBOOK']);
   const gap = 20;
   const measure = () => {
     const widths = groups.map(([k, a]) => ctx.measureText(`${k} ${a}`).width);
     return { widths, total: widths.reduce((s, v) => s + v, 0) + gap * (groups.length - 1) };
   };
-  for (const drop of ['AUDIO', 'PAUSE']) {
+  for (const drop of ['AUDIO', 'PAUSE', 'AUTOPILOT']) {
     if (measure().total + 40 <= w - 2 * MARGIN) break;
     const i = groups.findIndex(([, a]) => a === drop);
     if (i >= 0) groups.splice(i, 1);

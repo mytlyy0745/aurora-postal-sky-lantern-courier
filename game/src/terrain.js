@@ -213,8 +213,8 @@ function drawFlightWorld(ctx, w, h, time, plane, mission, cameraX, cameraY, titl
      (0.38w, 0.66h), so the scenery frames it instead of hiding behind it —
      volcano anchoring the far left, a big cliff island cropped by the
      bottom-left corner, the lit village island answering it on the right,
-     and the lantern route arcing from the nose through a distant ring
-     halo on the horizon to that village. Fog bands between the depth
+     and the lantern route arcing from the nose through a distant lantern
+     gate in the channel to that village. Fog bands between the depth
      rows keep the rows from reading as stickers on one flat sea. */
   const horizon = h * (title ? 0.49 : 0.43) + cameraY * 0.16;
   const seaH = h - horizon;
@@ -273,8 +273,9 @@ function drawFlightWorld(ctx, w, h, time, plane, mission, cameraX, cameraY, titl
     ctx.restore();
   }
   // The route itself: lanterns leaving the nose, shrinking with distance,
-  // through the next ring's halo low on the horizon, home to the village.
-  drawDistantRingHalo(ctx, w * 0.665, horizon - h * 0.055, h * 0.068, time);
+  // through the next lantern gate standing in the channel, home to
+  // the village.
+  drawDistantLanternGate(ctx, w * 0.665, horizon - h * 0.055, h * 0.068, time, horizon);
   drawLanternGuideLine(ctx, w * 0.465, h * 0.60, w * 0.855, horizon + seaH * 0.36, time,
     w * 0.665, horizon - h * 0.055);
   if (!painting) drawBirds(ctx, w, h, time);
@@ -308,67 +309,347 @@ function drawSeaFog(ctx, w, y, thick, time, alpha) {
   ctx.restore();
 }
 
-/* The next ring, far away: a small halo of lantern dots low on the horizon
-   with a soft bloom, so the route reads as a journey, not decoration.
-   Kept deliberately dim (v16): at full brightness this gold ellipse
-   was the most target-shaped thing in the flight frame, and the
-   judges read the sky gate as the destination while a parcel fell
-   toward the island below it. The drop canvas owns "here" now; the
-   halo is distance, hazed like the islands it hangs over. Its
-   position doesn't move — the cruise HUD still brackets it. */
-function drawDistantRingHalo(ctx, cx, cy, r, time) {
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  const pulse = 0.8 + 0.2 * Math.sin(time * 1.8);
-  // Same rule as the hero ring: light on the rim, a dark mouth inside it,
-  // so the distant gate reads as the same object seen from farther away.
-  ctx.globalCompositeOperation = 'source-over';
-  /* The same edge-on gate as the hero ring, just far away (v31):
-     every path here comes from ringPoint, because a wide screen
-     ellipse of glow around a turned rope would tell two stories
-     about one object. */
-  const rimPath = () => {
+/* The next gate, far away (v69) — the last circle in the game.
+   Every other route object had become carpentry by v67: the cruise
+   choice gate, the hero gate and its course gates in the valley,
+   Northlight's dawn gate in the fjord. This one still hung in the
+   cruise sky as a ring of lantern dots with a gold bloom on its
+   rim, so the frame the pilot stares at longest was the one frame
+   still promising a hoop the game no longer contains — and it
+   floated, because a circle has no feet and never has to explain
+   what it's standing on.
+
+   It is the same postal gate now, drawn at the distance it's
+   actually seen from rather than drawPostalGate shrunk. That
+   structure is solved for a hero station: shrink it to this r and
+   the far reef lands above the horizon in open sky, while the
+   ladder, the keeper's hut and the crates of spare paper turn to
+   mush at a fifth of the frame. What distance keeps, this keeps —
+   two braced timber masts bolted to reefs in the channel (the far
+   one higher and smaller, the near one lower, the way the course
+   gates step down the valley), guy ropes out to buoys, the great
+   red beam with its swept cream caps, bunting on the high rope,
+   six crown lanterns flanking the envelope banner, a lit strand
+   inside each mast, red beacons on the finials, and the lamps'
+   broken reflections in the water under them. What it drops is
+   only what a mile of evening air would drop anyway.
+
+   The station doesn't move, and neither does the restraint. The
+   opening stays centred on (cx, cy) with its bottom open to the
+   sea, so the lantern route still threads it and the cruise HUD's
+   brackets still sit a clear margin outside the beam caps. The
+   paint stays deliberately dimmer than the near gates, hazed like
+   the islands it stands among (the v16 lesson): at full brightness
+   this was the most target-shaped thing in the flight frame, and
+   the judges read the sky gate as the destination while a parcel
+   fell toward the island below it. The drop canvas owns "here";
+   this gate is distance, but it's a place now, not a halo. */
+function drawDistantLanternGate(ctx, cx, cy, r, time, horizon) {
+  /* Mast stations. The far reef sits just under the horizon line
+     and the near one a step down the channel, so both masts find
+     water and the gate still reads in perspective at thumbnail
+     size. The tops are solved against the cruise HUD, which
+     still draws the old halo's reticle here (rx 0.114h, ry
+     0.093h, corner arcs on the diagonals): the masts pulled in
+     and the beam lowered until the beacons and caps sit just
+     inside those arcs at their own bearings, so the instrument
+     frames the gate instead of crossing it. The reefs and buoys
+     stay outside on purpose — they're the ground the target
+     stands on, not the target. */
+  const far = { x: cx - r * 0.86, top: cy - r * 0.84, base: horizon + r * 0.16, w: r * 0.125, lean: -r * 0.05 };
+  const near = { x: cx + r * 0.92, top: cy - r * 0.90, base: horizon + r * 0.46, w: r * 0.155, lean: r * 0.09 };
+  const sagPt = (a, b, sag, t) => [a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t + sag * 4 * t * (1 - t)];
+  const rope = (a, b, sag, width, alpha = 0.85) => {
+    ctx.strokeStyle = `rgba(38,28,42,${alpha})`; ctx.lineWidth = width;
     ctx.beginPath();
-    for (let j = 0; j <= 36; j++) {
-      const [x, y] = ringPoint(cx, cy, r * 1.25, r * 0.92, j / 36 * TAU);
-      if (j) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    for (let i = 0; i <= 20; i++) {
+      const p = sagPt(a, b, sag, i / 20);
+      if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]);
     }
-    ctx.closePath();
+    ctx.stroke();
   };
-  ctx.fillStyle = 'rgba(18,30,66,.10)';
-  rimPath(); ctx.fill();
+  const lowFar = [far.x + r * 0.04, far.top + r * 0.24];
+  const lowNear = [near.x - r * 0.04, near.top + r * 0.24];
+  const crownT = [0.075, 0.195, 0.315, 0.685, 0.805, 0.925];
+  const crown = crownT.map((t) => sagPt(lowFar, lowNear, r * 0.13, t));
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  /* The water answers first, so the reefs can sit in their own
+     light: a broken column under each crown lamp, widening and
+     dimming as it comes toward the viewer, plus a warm smear under
+     the banner. Horizontal dashes only — the sea's glint language,
+     not a mirrored picture of the gate. */
   ctx.globalCompositeOperation = 'lighter';
-  for (const [lw, a] of [[7, 0.06], [3, 0.10]]) {
-    ctx.strokeStyle = `rgba(255,192,108,${a * pulse})`; ctx.lineWidth = lw;
-    rimPath(); ctx.stroke();
+  for (const [i, [lx]] of [...crown, [cx, 0]].entries()) {
+    for (let j = 0; j < 4; j++) {
+      const y = horizon + r * (0.30 + j * 0.20) + (hash2(i, j, 131) - 0.5) * r * 0.07;
+      const shimmer = 0.45 + 0.55 * Math.abs(Math.sin(time * 2.2 + i * 2.9 + j * 1.7));
+      ctx.fillStyle = `rgba(255,186,110,${(0.26 - j * 0.055) * shimmer})`;
+      glintStreak(ctx, lx + Math.sin(time * 1.3 + i * 3.1 + j * 2.3) * r * 0.06,
+        y, r * (0.16 + j * 0.07) * shimmer + r * 0.05, 2.2);
+    }
   }
-  /* Same object as the hero ring, seen from farther away: a sagging dark
-     rope with warm lanterns of uneven size hanging below it. The old
-     version drew two perfect ellipses, one of them teal, which is exactly
-     the portal look the judges flagged up close. */
   ctx.globalCompositeOperation = 'source-over';
-  ctx.strokeStyle = 'rgba(90,76,86,.55)'; ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  for (let k = 0; k <= 36; k++) {
-    const [x, y] = ringPoint(cx, cy, r * 1.25, r * 0.92, k / 36 * TAU);
-    if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y);
-  }
-  ctx.closePath(); ctx.stroke();
-  ctx.globalCompositeOperation = 'lighter';
-  for (let i = 0; i < 15; i++) {
-    const a = i / 15 * TAU + (hash2(i, 101, 3) - 0.5) * 0.14;
-    const [px, py] = ringPoint(cx, cy, r * 1.25, r * 0.92, a);
-    const s = r * 0.10 * (0.65 + hash2(i, 101, 5) * 0.8) * (1 + 0.15 * Math.sin(a));
-    const y = py + s * (1.2 + hash2(i, 101, 7) * 0.9);
-    const lit = 0.30 + hash2(i, 101, 9) * 0.28;
-    glowDot(ctx, px, y, s * 2.2, `rgba(255,212,140,${0.34 * lit * pulse})`, 'rgba(255,180,90,0)');
-    ctx.fillStyle = i % 7 === 4 ? `rgba(150,230,215,${lit})` : `rgba(255,214,145,${lit})`;
+
+  /* Deep air inside the opening, open at the bottom: feathered
+     inset trapezoids between the masts that give out before the
+     water, the hero gate's mouth at distance. It is what lets the
+     paper and the route lanterns read against the sunset without
+     a painted disc behind them. */
+  const mouthTop = cy - r * 0.80, mouthBot = horizon + r * 0.10;
+  for (let i = 0; i < 3; i++) {
+    const inset = i * r * 0.20;
+    const g = ctx.createLinearGradient(0, mouthTop, 0, mouthBot);
+    g.addColorStop(0, 'rgba(16,20,54,.11)');
+    g.addColorStop(0.55, 'rgba(18,24,60,.07)');
+    g.addColorStop(1, 'rgba(20,30,66,0)');
+    ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.ellipse(px, y, s * 0.76, s, (hash2(i, 101, 11) - 0.5) * 0.5, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = `rgba(255,246,220,${lit})`;
-    ctx.beginPath(); ctx.arc(px - s * 0.15, y + s * 0.2, s * 0.3, 0, TAU); ctx.fill();
+    ctx.moveTo(far.x + inset * 0.5, mouthTop + i * r * 0.05);
+    ctx.lineTo(near.x - inset * 0.5, mouthTop - r * 0.07 + i * r * 0.05);
+    ctx.lineTo(near.x - inset, mouthBot);
+    ctx.lineTo(far.x + inset, mouthBot - r * 0.12);
+    ctx.closePath(); ctx.fill();
   }
+
+  /* Guy ropes to the buoys, thin enough to be weather rather than
+     diagram. The village guys its gate against the channel wind;
+     a gate that size standing unbraced in open water would read
+     as a signpost. */
+  for (const [m, dir] of [[far, -1], [near, 1]]) {
+    const buoy = [m.x + dir * r * 0.62, horizon + r * (dir < 0 ? 0.22 : 0.52)];
+    rope([m.x, m.top + r * 0.06], buoy, r * 0.05, Math.max(0.8, r * 0.028), 0.55);
+    ctx.fillStyle = 'rgba(150,58,48,.85)';
+    ctx.beginPath();
+    ctx.ellipse(buoy[0], buoy[1], r * 0.075, r * 0.05, 0, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(230,220,205,.5)'; ctx.lineWidth = Math.max(0.8, r * 0.03);
+    ctx.beginPath();
+    ctx.ellipse(buoy[0], buoy[1] + r * 0.05, r * 0.14, r * 0.045, 0, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.stroke();
+  }
+
+  /* One mast: reef and foam first, then the braced A-frame the
+     near gates are built from — main timber, splayed leg, two
+     rungs, iron bands, a warm rim where the low sun catches the
+     eastern edge. Silhouette values, hazed toward indigo, because
+     at this distance the timber is a shape with light on one side,
+     not grain. */
+  const mast = (m, dir, seed) => {
+    const bx = m.x + m.lean;
+    // Foam collar, broken, then wet rock with a dry top.
+    ctx.strokeStyle = 'rgba(235,222,200,.55)';
+    ctx.lineWidth = Math.max(1, r * 0.045);
+    for (let i = 0; i < 5; i++) {
+      const a0 = (0.08 + i * 0.19 + hash2(i, seed, 3) * 0.05) * Math.PI;
+      ctx.beginPath();
+      ctx.ellipse(bx, m.base + r * 0.07, r * (0.30 + hash2(i, seed, 5) * 0.08),
+        r * 0.085, 0, a0, a0 + 0.11 * Math.PI);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#2c2a4a';
+    ctx.beginPath();
+    ctx.moveTo(bx - r * 0.28, m.base + r * 0.08);
+    for (let i = 0; i <= 6; i++) {
+      const t = i / 6;
+      ctx.lineTo(bx + (t - 0.5) * r * 0.56,
+        m.base + r * 0.08 - Math.sin(t * Math.PI) * r * 0.17
+          * (0.8 + hash2(i, seed, 7) * 0.4));
+    }
+    ctx.lineTo(bx + r * 0.28, m.base + r * 0.08);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(255,178,122,.35)';   // sun on the rock's shoulder
+    ctx.beginPath();
+    ctx.ellipse(bx + r * 0.12, m.base - r * 0.05, r * 0.13, r * 0.05, -0.3, 0, TAU);
+    ctx.fill();
+    const timber = (x0, y0, x1, y1, w0, w1) => {
+      ctx.fillStyle = '#38304e';
+      ctx.beginPath();
+      ctx.moveTo(x0 - w0 / 2, y0); ctx.lineTo(x0 + w0 / 2, y0);
+      ctx.lineTo(x1 + w1 / 2, y1); ctx.lineTo(x1 - w1 / 2, y1);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,190,130,.55)';  // the lit eastern edge
+      ctx.lineWidth = Math.max(0.8, w1 * 0.22);
+      ctx.beginPath();
+      ctx.moveTo(x0 + w0 / 2 - 0.5, y0); ctx.lineTo(x1 + w1 / 2 - 0.5, y1);
+      ctx.stroke();
+    };
+    // Splayed leg and rungs behind the main timber.
+    const legX = bx + dir * r * 0.30;
+    const joinY = m.top + (m.base - m.top) * 0.30;
+    timber(legX, m.base, m.x + dir * m.w * 0.2, joinY, m.w * 0.62, m.w * 0.45);
+    ctx.strokeStyle = 'rgba(40,32,54,.9)';
+    ctx.lineWidth = Math.max(1, r * 0.045);
+    for (const t of [0.55, 0.80]) {
+      const y = m.top + (m.base - m.top) * t;
+      const lx = legX + (m.x - legX) * ((y - m.base) / (joinY - m.base) || 0);
+      ctx.beginPath(); ctx.moveTo(m.x + m.lean * t, y); ctx.lineTo(lx, y); ctx.stroke();
+    }
+    timber(bx, m.base + r * 0.04, m.x, m.top, m.w * 1.25, m.w * 0.8);
+    // Iron bands where the village lashed the ropes on.
+    ctx.fillStyle = 'rgba(22,18,36,.92)';
+    for (const t of [0.06, 0.42, 0.78]) {
+      const y = m.top + (m.base - m.top) * t;
+      const wdt = m.w * (0.95 + t * 0.4);
+      ctx.fillRect(m.x + m.lean * t - wdt / 2, y, wdt, Math.max(1.4, r * 0.055));
+    }
+  };
+  mast(far, -1, 137);
+  mast(near, 1, 149);
+
+  /* The beam: one red timber across the heads, ends swept up and
+     capped in cream. Muted a step toward the haze from the hero
+     gate's postal red, but still the one saturated horizontal in
+     the sky, which is what says "gate" before any lantern does. */
+  const beamA = [far.x - r * 0.26, far.top - r * 0.04];
+  const beamB = [near.x + r * 0.30, near.top - r * 0.05];
+  const beamPt = (t) => [beamA[0] + (beamB[0] - beamA[0]) * t,
+    beamA[1] + (beamB[1] - beamA[1]) * t + Math.sin(t * Math.PI) * r * 0.045
+      - Math.pow(Math.abs(t - 0.5) * 2, 3) * r * 0.055];
+  const thickB = r * 0.14;
+  for (const [style, wd, dy] of [
+    ['rgba(26,18,40,.95)', thickB + r * 0.06, r * 0.03],
+    ['#6e2733', thickB, thickB * 0.14],
+    ['#a83a30', thickB * 0.80, -thickB * 0.06],
+    ['rgba(255,204,150,.85)', Math.max(1, thickB * 0.16), -thickB * 0.42],
+  ]) {
+    ctx.strokeStyle = style; ctx.lineWidth = wd; ctx.lineCap = 'butt';
+    ctx.beginPath();
+    for (let i = 0; i <= 24; i++) {
+      const p = beamPt(i / 24);
+      if (i) ctx.lineTo(p[0], p[1] + dy); else ctx.moveTo(p[0], p[1] + dy);
+    }
+    ctx.stroke();
+  }
+  ctx.lineCap = 'round';
+  for (const t of [0, 1]) {
+    const p = beamPt(t);
+    ctx.fillStyle = '#e3c99e';
+    ctx.beginPath();
+    ctx.ellipse(p[0], p[1], thickB * 0.24, thickB * 0.60, t ? -0.12 : 0.12, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(46,24,36,.9)';
+    ctx.lineWidth = Math.max(0.8, r * 0.03); ctx.stroke();
+  }
+
+  /* Bunting on the high rope, small enough to be colour rather
+     than cloth, fluttering on the same wind as the paper. */
+  const headFar = [far.x, far.top + r * 0.10];
+  const headNear = [near.x, near.top + r * 0.10];
+  rope(headFar, headNear, r * 0.07, Math.max(0.8, r * 0.032), 0.7);
+  const flagCols = ['#b85a4c', '#2f9a8f', '#d8b063', '#96506e', '#5f76b4', '#d8835a'];
+  for (let i = 0; i < 9; i++) {
+    const t = 0.06 + i * 0.105;
+    const p = sagPt(headFar, headNear, r * 0.07, t);
+    const q = sagPt(headFar, headNear, r * 0.07, t + 0.06);
+    const fs = r * 0.115 * (0.85 + hash2(i, 151, 3) * 0.3);
+    const flutter = Math.sin(time * 4.2 + i * 1.8) * fs * 0.25;
+    ctx.fillStyle = flagCols[i % flagCols.length];
+    ctx.globalAlpha = 0.88;
+    ctx.beginPath();
+    ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]);
+    ctx.lineTo((p[0] + q[0]) / 2 + flutter, (p[1] + q[1]) / 2 + fs);
+    ctx.closePath(); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  /* The crown rope, its six lanterns and the envelope banner —
+     the hero gate's count, because the two cameras have to agree
+     about how many lamps the village hung. The paper is the
+     village's own drawPaperLantern, kept a step dimmer than the
+     near gates so distance, not the HUD, does the explaining. */
+  rope(lowFar, lowNear, r * 0.13, Math.max(1, r * 0.042));
+  for (const [i, p] of crown.entries()) {
+    const t = crownT[i];
+    const s = r * (0.125 + t * 0.035) * (0.92 + hash2(i, 157, 3) * 0.16);
+    const sway = Math.sin(time * 1.5 + t * 17) * r * 0.035;
+    ctx.strokeStyle = 'rgba(34,26,40,.9)';
+    ctx.lineWidth = Math.max(0.8, r * 0.03);
+    ctx.beginPath(); ctx.moveTo(p[0], p[1]);
+    ctx.lineTo(p[0] + sway, p[1] + r * 0.05); ctx.stroke();
+    drawPaperLantern(ctx, p[0] + sway, p[1] + r * 0.05 + s * 0.95, s, time, {
+      seed: 163 + i * 7, bright: 0.88, glowScale: 0.95, ribs: 2,
+      tilt: (hash2(i, 157, 5) - 0.5) * 0.22 + Math.sin(time * 1.5 + t * 17) * 0.06,
+      paper: i === 4 ? 5 : i % 2,
+    });
+  }
+  // The banner at the crown: red cloth, cream envelope, gold fringe.
+  const bp = sagPt(lowFar, lowNear, r * 0.13, 0.5);
+  const bw = r * 0.44, bh = r * 0.56;
+  const belly = Math.sin(time * 2.1) * r * 0.03;
+  ctx.fillStyle = '#7e2b36';
+  ctx.beginPath();
+  ctx.moveTo(bp[0] - bw / 2, bp[1]);
+  ctx.lineTo(bp[0] + bw / 2, bp[1] - r * 0.02);
+  ctx.quadraticCurveTo(bp[0] + bw / 2 + belly, bp[1] + bh * 0.55, bp[0] + bw / 2 - r * 0.03, bp[1] + bh);
+  ctx.lineTo(bp[0], bp[1] + bh - r * 0.09);
+  ctx.lineTo(bp[0] - bw / 2 + r * 0.03, bp[1] + bh);
+  ctx.quadraticCurveTo(bp[0] - bw / 2 + belly, bp[1] + bh * 0.55, bp[0] - bw / 2, bp[1]);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(232,196,130,.8)';
+  ctx.lineWidth = Math.max(0.8, r * 0.032); ctx.stroke();
+  ctx.fillStyle = '#efe0bc';                 // the envelope
+  const ew = bw * 0.58, eh = bh * 0.40, ey = bp[1] + bh * 0.24;
+  ctx.fillRect(bp[0] - ew / 2 + belly * 0.5, ey, ew, eh);
+  ctx.strokeStyle = 'rgba(110,58,44,.9)';
+  ctx.lineWidth = Math.max(0.8, r * 0.03);
+  ctx.beginPath();
+  ctx.moveTo(bp[0] - ew / 2 + belly * 0.5, ey);
+  ctx.lineTo(bp[0] + belly * 0.5, ey + eh * 0.58);
+  ctx.lineTo(bp[0] + ew / 2 + belly * 0.5, ey);
+  ctx.stroke();
+  ctx.fillStyle = '#b83a30';                 // the wax seal
+  ctx.beginPath();
+  ctx.arc(bp[0] + belly * 0.5, ey + eh * 0.58, Math.max(1.2, r * 0.045), 0, TAU); ctx.fill();
+  ctx.strokeStyle = 'rgba(226,188,110,.85)'; // fringe
+  ctx.lineWidth = Math.max(0.8, r * 0.03);
+  for (let i = 0; i < 7; i++) {
+    const x = bp[0] - bw / 2 + (i + 0.5) / 7 * bw;
+    const y = bp[1] + bh - Math.abs(i - 3) * r * 0.012 - (i === 3 ? r * 0.07 : 0);
+    ctx.beginPath(); ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.sin(time * 3.4 + i) * r * 0.03, y + r * 0.10); ctx.stroke();
+  }
+
+  /* A lit strand inside each mast, stopping well short of the
+     water the way the near gates' do — the opening stays open,
+     and nothing here ever suggests a circle waiting to be closed.
+     Red beacons on the finials finish the silhouette. */
+  for (const [m, inward, seed] of [[far, 1, 167], [near, -1, 173]]) {
+    const x = m.x + inward * r * 0.20;
+    ctx.strokeStyle = 'rgba(34,26,40,.85)';
+    ctx.lineWidth = Math.max(0.8, r * 0.032);
+    ctx.beginPath();
+    ctx.moveTo(m.x, m.top + r * 0.14);
+    ctx.quadraticCurveTo(x + inward * r * 0.06, cy - r * 0.25, x, cy + r * 0.42);
+    ctx.stroke();
+    for (let i = 0; i < 3; i++) {
+      const ly = cy - r * 0.16 + i * r * 0.36;
+      const sway = Math.sin(time * 1.3 + seed + i * 1.9) * r * 0.035 * (0.5 + i * 0.3);
+      const s = r * (m === near ? 0.115 : 0.10) * (0.92 + hash2(i, seed, 3) * 0.16);
+      drawPaperLantern(ctx, x + sway + inward * r * 0.03 * Math.sin(i * 1.4), ly, s, time, {
+        seed: seed + i * 11, bright: 0.82, glowScale: 0.85, ribs: 2,
+        tilt: (hash2(i, seed, 5) - 0.5) * 0.25, paper: (i + seed) % 2,
+      });
+    }
+    const bs = r * (m === near ? 0.12 : 0.105);
+    ctx.strokeStyle = 'rgba(34,26,40,.95)';
+    ctx.lineWidth = Math.max(1, r * 0.045);
+    ctx.beginPath(); ctx.moveTo(m.x, m.top - r * 0.02);
+    ctx.lineTo(m.x, m.top - r * 0.08); ctx.stroke();
+    drawPaperLantern(ctx, m.x, m.top - r * 0.08 - bs * 0.8, bs, time, {
+      seed: seed + 31, bright: 0.9, glowScale: 0.9, ribs: 2, paper: 3,
+      tilt: Math.sin(time * 1.7 + seed) * 0.05,
+    });
+  }
+
+  /* Evening haze across the feet, the same flat wash the fog rows
+     use, so the reefs sit in the channel's air instead of on top
+     of the painting. The paper stays above it and stays lit. */
+  cloudWash(ctx, cx, horizon + r * 0.34, r * 1.55, r * 0.20, '232,196,178', 0.16);
+  cloudWash(ctx, cx - r * 0.5, horizon + r * 0.12, r * 1.1, r * 0.13, '238,205,186', 0.12);
   ctx.restore();
 }
 
@@ -583,7 +864,7 @@ function cloudBank(ctx, w, h, time, cfg) {
 
    Flight safe zones: aeroplane roughly x .23-.52, y .30-.79 (high
    tip .518/.308, tail and floats clear below), volcano x .04-.16
-   y .26-.50, ring halo x .62-.72 y .32-.46, parcel and its arc
+   y .26-.50, distant gate x .62-.72 y .32-.46, parcel and its arc
    x .48-.76 y .60-.88, delivery pad x .74-1.0 y .58-.86.
    Dusk safe zones: crater, column and lightning x .10-.32 y 0-.42,
    moon centred .745/.165, aeroplane x .27-.56 y .35-.75 (dropped
@@ -1601,23 +1882,26 @@ function drawRingWorld(ctx, w, h, time, plane, mission, cameraX, cameraY, painti
   ctx.beginPath(); ctx.arc(0, 0, haloR, 0, TAU); ctx.fill();
   ctx.restore();
   drawCourseGates(ctx, w, h, time);
-  // Guy-lines from the peaks: the ring is moored, not floating by magic.
+  // Moorings from the peaks to the gate's mast heads. The village
+  // guys its gate to the shoulders either side, and the lines have to
+  // end on the timber that exists now -- they used to tie to points of
+  // the projected circle, which would have left them holding empty
+  // air once the gate became carpentry (v66). Mast heads here are
+  // drawPostalGate's own stations, read off RING_STAGE the same way.
   ctx.save();
   ctx.strokeStyle = 'rgba(220,215,200,.26)'; ctx.lineWidth = 1.2;
-  /* Anchored at the shrines on each inner shoulder, and tied to actual
-     points of the projected frame rather than to remembered fractions
-     of the screen — the gate turned in v29, and its moorings should
-     never be left holding the old ellipse. */
-  for (const [ax, ay, a] of [
-    [w * 0.22, horizon + h * 0.035, 3.85],
-    [w * 0.22, horizon + h * 0.035, 2.55],
-    [w * 0.78, horizon + h * 0.030, -0.55],
-    [w * 0.78, horizon + h * 0.030, 0.72],
-  ]) {
-    const [bx, by] = lanternRingPoint(w, h, a, 1.04);
-    ctx.beginPath(); ctx.moveTo(ax, ay);
-    ctx.quadraticCurveTo((ax + bx) / 2, Math.max(ay, by) + h * 0.03, bx, by);
-    ctx.stroke();
+  {
+    const gx = w * RING_STAGE.x, gy = h * RING_STAGE.y, gry = h * RING_STAGE.ry;
+    for (const [ax, ay, bx, by] of [
+      [w * 0.22, horizon + h * 0.035, gx - gry * 1.12, gy - gry * 1.10],
+      [w * 0.22, horizon + h * 0.035, gx - gry * 1.16, gy - gry * 0.55],
+      [w * 0.78, horizon + h * 0.030, gx + gry * 1.24, gy - gry * 1.18],
+      [w * 0.78, horizon + h * 0.030, gx + gry * 1.30, gy - gry * 0.60],
+    ]) {
+      ctx.beginPath(); ctx.moveTo(ax, ay);
+      ctx.quadraticCurveTo((ax + bx) / 2, Math.max(ay, by) + h * 0.03, bx, by);
+      ctx.stroke();
+    }
   }
   ctx.restore();
   /* THE RING — locked at RING_STAGE with no camera drift, so the
@@ -3647,7 +3931,7 @@ function drawPeakIsland(ctx, x, y, rx, ry, side, time) {
 
 function drawLanternGuideLine(ctx, x0, y0, x1, y1, time, viaX, viaY) {
   /* The lantern route: a cubic arc from the aircraft's nose, climbing
-     through the distant ring halo (viaX, viaY) and settling onto the
+     through the distant lantern gate (viaX, viaY) and settling onto the
      village. Lanterns are real little paper lanterns near the plane and
      shrink to sparks with distance; a bright pulse runs the line so the
      eye follows the journey. Without a via point it falls back to a
@@ -3968,462 +4252,1043 @@ const RING_SEAMS = (() => {
   return [a, a + Math.PI];
 })();
 
-/* One arc of the ring — bamboo, lashings, bunting, strings, lanterns.
-   `front` picks the arc nearer the camera than the aeroplane, which
-   drops a soft shadow first because those lanterns pass in front of
-   a sunlit wing. The arcs meet at RING_SEAMS, the depths where the
-   circle crosses her own. */
-function drawRingArc(ctx, cx, cy, rx, ry, time, front, seedOff = 0) {
-  const a0 = front ? RING_SEAMS[0] : RING_SEAMS[1];
-  const a1 = front ? RING_SEAMS[1] : RING_SEAMS[0] + TAU;
-  ctx.save();
-  ctx.lineCap = 'round';
-  /* Lashings between the rails, at the lanterns and between them, drawn
-     first so the poles sit on top of their own bindings. Their weight
-     rides on the perspective scale: a binding on the far arc is a
-     hairline, the same binding coming toward the camera is rope. */
-  for (let i = 0; i < RING_N * 2; i++) {
-    const a = i / (RING_N * 2) * TAU + (hash2(i, 57, 5) - 0.5) * 0.05;
-    if (ringIsFront(a) !== front) continue;
-    const [x0, y0, k] = ringProject(cx, cy, rx, ry, a, 0.966);
-    const [x1, y1] = ringPoint(cx, cy, rx, ry, a, 1.034);
-    ctx.strokeStyle = 'rgba(74,54,40,.95)'; ctx.lineWidth = 2.6 * k;
-    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
-    ctx.strokeStyle = 'rgba(196,164,118,.65)'; ctx.lineWidth = 1.1 * k;
-    ctx.beginPath();
-    ctx.moveTo(lerp(x0, x1, 0.3), lerp(y0, y1, 0.3));
-    ctx.lineTo(lerp(x0, x1, 0.55), lerp(y0, y1, 0.55));
-    ctx.stroke();
-  }
-  /* The two bamboo rails, stroked span by span so the poles themselves
-     obey distance — fat where the gate swings toward the camera,
-     hairline where it falls away behind the tail. A uniform stroke
-     was the flattest thing left once the circle itself had turned. */
-  for (const [f, lw, col] of front ? [
-    [0.972, 3.4, 'rgba(96,68,48,.97)'], [1.028, 4.0, 'rgba(122,88,60,.98)'],
-  ] : [
-    // The far bamboo gives up warmth to the air between it and us.
-    [0.972, 3.2, 'rgba(78,70,78,.88)'], [1.028, 3.7, 'rgba(96,84,86,.90)'],
-  ]) {
-    const n = 44;
-    for (const [style, width, dy] of [[col, lw, 0], [front ? 'rgba(242,208,156,.85)' : 'rgba(196,188,196,.45)', 1.3, -1.7]]) {
-      ctx.strokeStyle = style;
-      for (let j = 0; j < n; j++) {
-        const p = ringProject(cx, cy, rx, ry, lerp(a0, a1, j / n), f);
-        const q = ringProject(cx, cy, rx, ry, lerp(a0, a1, (j + 1.12) / n), f);
-        ctx.lineWidth = Math.max(0.7, width * (p[2] + q[2]) / 2);
+/* ------------------------------------------------------------------ */
+/* v66: the same postal gate, photographed from close                 */
+/* ------------------------------------------------------------------ */
+
+/* The cruise gate stopped being a hoop in v65 (world.js
+   drawFlightChoice): two timber masts on reef rocks, one great red
+   beam across their heads, bunting on the high rope, six big paper
+   lanterns and the envelope banner on the low one, a lit strand
+   inside each mast, red beacons on the finials. The hero camera was
+   still flying the courier through the old bamboo circle, which
+   meant the game had two different objects answering to one name --
+   the gate you price from cruise and the ring you thread a minute
+   later. This is the cruise structure at hero distance, built from
+   the same carpentry and the same paint, with the detail distance
+   used to excuse: timber grain and ladder rungs, the keeper's
+   platform and hut, crates of spare paper, iron straps where the
+   beam meets the masts, guy ropes out to a buoy and an anchor.
+
+   Nothing about the pass itself moves. The opening keeps the ring's
+   station (cx/cy/ry are RING_STAGE, as before), the score and the
+   burst still sample lanternRingPoint(), and physics never read a
+   pixel of this. What changes is only what the aeroplane is seen
+   threading: an open gate with dark valley where the bottom arc
+   used to close the circle, the far mast smaller and higher in the
+   channel, the near mast taking the shore.
+
+   The two layers are the ring's old occlusion argument, translated.
+   'back' paints the far mast, the beam, the ropes, the banner and
+   the crown -- everything the courier crosses in front of. 'front'
+   paints the near mast, its reef and hut, and the near lantern
+   strand after the aeroplane, so that strand passes in front of the
+   near wingtip while the far side stays behind her. That one
+   overlap is what says "threaded" instead of "contained", and a
+   gate makes it more plainly than a circle ever did. 'all' is the
+   whole structure in one pass, for the course gates down the valley
+   that nothing flies in front of. */
+function drawPostalGate(ctx, cx, cy, ry, time, layer = 'all', seed = 0) {
+  const s = ry / 132.5;                       // 1 at the hero station
+  const topFar = [cx - ry * 1.12, cy - ry * 1.18];
+  const topNear = [cx + ry * 1.24, cy - ry * 1.26];
+  /* Bases find the water the way the cruise gate's do: the far reef
+     sits higher in the frame because it's farther, the near one
+     takes the shore in the foreground. Neither mast floats, and
+     neither is cut off at the opening -- a gate is only as tall as
+     the ground it's bolted to. */
+  const baseFar = [topFar[0] - ry * 0.06, cy + ry * 0.62];
+  const baseNear = [topNear[0] + ry * 0.10, cy + ry * 1.42];
+  const line = (a, b, style, width) => {
+    ctx.strokeStyle = style; ctx.lineWidth = width;
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  };
+  const sagPt = (a, b, sag, t) => [a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t + sag * 4 * t * (1 - t)];
+  const rope = (a, b, sag, width = 2.4) => {
+    for (const [style, wd, dy] of [['rgba(24,18,30,.94)', width + 1.8, 0],
+      ['rgba(255,216,160,.72)', width * 0.5, -1.2 * s]]) {
+      ctx.strokeStyle = style; ctx.lineWidth = Math.max(0.8, wd * s);
+      ctx.beginPath();
+      for (let i = 0; i <= 32; i++) {
+        const p = sagPt(a, b, sag, i / 32);
+        if (i) ctx.lineTo(p[0], p[1] + dy); else ctx.moveTo(p[0], p[1] + dy);
+      }
+      ctx.stroke();
+    }
+  };
+  /* One paper lantern with its dark neighbour pixel built in, the
+     v65 lesson kept: amber on dusk cloud needs violet beside it or
+     the shrink keeps the cloud and drops the lamp. The paper itself
+     is terrain's own drawPaperLantern, so the gate, the village and
+     the delivery all hang lanterns from the same village. */
+  const lantern = (x, y, r, red = false, sd = 1) => {
+    const halo = ctx.createRadialGradient(x, y, r * 0.5, x, y, r * 1.6);
+    halo.addColorStop(0, 'rgba(20,14,50,.60)');
+    halo.addColorStop(0.7, 'rgba(20,14,50,.38)');
+    halo.addColorStop(1, 'rgba(20,14,50,0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath(); ctx.ellipse(x, y, r * 1.3, r * 1.58, 0, 0, TAU); ctx.fill();
+    if (!red) {
+      /* The cruise gate's amber paper, not the village's cream: pale
+         yellow on dusk cloud is one value wearing two names, and the
+         two cameras have to agree about what colour the gate burns.
+         Close up it earns the detail distance excused -- ribs, the
+         candle low inside, a postal chop on some, caps and a tassel. */
+      const glow = ctx.createRadialGradient(x, y, 0, x, y, r * 2.4);
+      glow.addColorStop(0, 'rgba(255,158,56,.38)');
+      glow.addColorStop(1, 'rgba(255,158,56,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath(); ctx.arc(x, y, r * 2.4, 0, TAU); ctx.fill();
+      const tilt = (hash2(sd, 61, 11) - 0.5) * 0.20 + Math.sin(time * 1.3 + sd) * 0.05;
+      ctx.save();
+      ctx.translate(x, y); ctx.rotate(tilt);
+      const wr = 0.78 + hash2(sd, 61, 9) * 0.10;
+      const paper = ctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r * 1.15);
+      paper.addColorStop(0, '#ffda8a');
+      paper.addColorStop(0.6, '#ffa833');
+      paper.addColorStop(1, '#c05a10');
+      ctx.fillStyle = paper;
+      ctx.beginPath(); ctx.ellipse(0, 0, r * wr, r, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(255,248,216,.9)';       // the candle, low inside
+      ctx.beginPath();
+      ctx.ellipse((hash2(sd, 31, 7) - 0.5) * r * 0.3, r * 0.34, r * 0.17, r * 0.30,
+        Math.sin(time * 6 + sd) * 0.14, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(110,52,16,.72)';
+      ctx.lineWidth = Math.max(0.7, r * 0.075);
+      for (const k of [-0.66, -0.33, 0, 0.33, 0.66]) {
         ctx.beginPath();
-        ctx.moveTo(p[0], p[1] + dy * p[2]);
-        ctx.lineTo(q[0], q[1] + dy * q[2]);
+        ctx.ellipse(0, 0, Math.abs(k) * r * wr + r * 0.07, r, 0, 0, TAU);
         ctx.stroke();
       }
-    }
-  }
-  /* Bunting on the high far arc only. On the near arc it would hang
-     across the aeroplane's face, and down at the bottom of the gate
-     flags hanging into the island would just be confetti. */
-  if (!front) {
-    const flagCols = ['#c95f4c', '#2fae9f', '#e8bd63', '#a34e6e', '#6883c4', '#e88a5a'];
-    for (let i = 0; i < RING_N; i++) {
-      const a = (i + 0.5) / RING_N * TAU;
-      if (ringIsFront(a) || Math.sin(a) > 0.12 || hash2(i, 59, 3) < 0.38) continue;
-      const [x, y, k] = ringProject(cx, cy, rx, ry, a, 0.958);
-      const fs = ry * (0.055 + hash2(i, 59, 7) * 0.035) * k;
-      const flutter = Math.sin(time * 4.2 + i * 1.8) * fs * 0.4 + fs * 0.25;
-      ctx.fillStyle = flagCols[(i + (hash2(i, 59, 11) * 3 | 0)) % flagCols.length];
-      ctx.beginPath();
-      ctx.moveTo(x - fs * 0.6, y);
-      ctx.lineTo(x + fs * 0.6, y - fs * 0.12);
-      ctx.lineTo(x + flutter, y + fs * 1.5);
-      ctx.closePath(); ctx.fill();
-      ctx.fillStyle = 'rgba(20,18,40,.30)';
-      ctx.beginPath();
-      ctx.moveTo(x, y); ctx.lineTo(x + fs * 0.6, y - fs * 0.12);
-      ctx.lineTo(x + flutter, y + fs * 1.5);
-      ctx.closePath(); ctx.fill();
-    }
-  }
-
-  /* Far paper first within each arc, so a near lantern overlaps the
-     one behind it the way objects at different distances should. */
-  const order = Array.from({ length: RING_N }, (_, i) => i)
-    .filter((i) => ringIsFront(ringLanternAngle(i)) === front)
-    .sort((p, q) => ringProject(cx, cy, rx, ry, ringLanternAngle(q))[3]
-      - ringProject(cx, cy, rx, ry, ringLanternAngle(p))[3]);
-  for (const i of order) {
-    const a = ringLanternAngle(i) + (seedOff ? (hash2(i, seedOff, 3) - 0.5) * 0.10 : 0);
-    const j = i + seedOff; // each gate's paper is its own
-    const [ax, ay, k] = ringProject(cx, cy, rx, ry, a, 1.0);
-    /* Size: the lantern's own size first, then the perspective scale
-       at its station, and nothing else (v29). The old formula stacked
-       four growth terms — a near-doubling hash spread, a bonus for
-       the bottom of the picture, a hero multiplier and a front-arc
-       multiplier — and they compounded into foreground lanterns
-       76 px tall that sat on the floats like hot-air balloons and
-       ate the aeroplane they were supposed to frame. The spread is
-       tighter now and the hero is gone, so the only big lanterns are
-       the near ones, they top out around 35 px, and a big far lantern
-       can no longer outgrow a small near one and cancel the very
-       perspective the projection just bought. */
-    const s = ry * 0.082 * (0.76 + hash2(j, 61, 3) * 0.40) * k;
-    /* The bottom strings are lashed shorter than the top ones (v32).
-       Gravity hangs every lantern below its bamboo, which is lovely
-       at the crown and a drowning at the keel — the v31 bottom paper
-       trailed its tassels in the harbour. A village that strings a
-       gate over water keeps the low lanterns up out of the spray,
-       so the cord gives up a third of its length as the station
-       swings under the centre. */
-    const string = ry * (0.015 + hash2(j, 61, 7) * 0.080) * k
-      * (1 - 0.38 * Math.max(0, Math.sin(a)));
-    const sway = Math.sin(time * (1.1 + hash2(j, 61, 9) * 0.8) + i * 1.7);
-    const lean = (hash2(j, 61, 11) - 0.5) * 0.5 + 0.07;   // its own hang, plus wind
-    const drop = string + s * 1.06;
-    const x = ax + Math.sin(lean) * drop * 0.55 + sway * 2.4 * k;
-    const y = ay + drop;
-    /* A real string has a few fresh lanterns, a lot of tired ones and
-       the odd one nearly out — a power curve, not a uniform spread.
-       Uniform brightness at thumbnail size is copy-paste however much
-       the sizes vary, and it also left no dark gaps for the bright
-       ones (or the aeroplane) to read against. */
-    /* The far arc also gives up a little light to the air between it
-       and the camera, so brightness agrees with size about which
-       side of the gate is close. */
-    const bright = clamp((0.40 + Math.pow(hash2(j, 61, 13), 1.6) * 0.74
-      + Math.sin(time * (2.4 + hash2(j, 61, 17) * 2.2) + i * 2.3) * 0.05)
-      * (0.82 + 0.18 * k), 0.34, 1.14);
-    // The string it actually hangs from, and the knot at the bamboo.
-    ctx.strokeStyle = 'rgba(46,36,34,.92)'; ctx.lineWidth = 1.5 * k;
-    ctx.beginPath();
-    ctx.moveTo(ax, ay);
-    ctx.quadraticCurveTo((ax + x) / 2 + sway * 1.5, (ay + y - s) / 2, x, y - s * 1.08);
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(60,44,34,.95)';
-    ctx.beginPath(); ctx.arc(ax, ay, 2.4, 0, TAU); ctx.fill();
-    if (front) {
-      /* Soft shadow the near lanterns throw on whatever is behind them —
-         the wing, the floats, the village. Without it the front arc
-         reads as a sticker; with it, the ring has air inside it. */
-      for (const [grow, alpha] of [[1.5, 0.10], [1.18, 0.14], [0.95, 0.16]]) {
-        ctx.fillStyle = `rgba(9,13,36,${alpha})`;
+      ctx.beginPath(); ctx.ellipse(0, 0, r * wr, r, 0, 0, TAU); ctx.stroke();
+      if (hash2(sd, 37, 3) > 0.45) {                // the postal chop
+        ctx.strokeStyle = 'rgba(150,52,44,.85)';
+        ctx.lineWidth = Math.max(1.2, r * 0.11);
+        const mx = (hash2(sd, 37, 5) - 0.5) * r * 0.4, my = -r * 0.14;
         ctx.beginPath();
-        ctx.ellipse(x - s * 0.34, y + s * 0.30, s * grow * 0.8, s * grow, lean, 0, TAU);
+        ctx.moveTo(mx - r * 0.2, my - r * 0.22); ctx.lineTo(mx + r * 0.2, my - r * 0.26);
+        ctx.moveTo(mx, my - r * 0.34); ctx.lineTo(mx - r * 0.04, my + r * 0.24);
+        ctx.moveTo(mx - r * 0.18, my + r * 0.02); ctx.lineTo(mx + r * 0.16, my + r * 0.14);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#7e2b3a';
+      ctx.fillRect(-r * 0.42, -r * 1.12, r * 0.84, r * 0.22);
+      ctx.fillRect(-r * 0.42, r * 0.92, r * 0.84, r * 0.22);
+      ctx.strokeStyle = '#c25a4a';
+      ctx.lineWidth = Math.max(1.2, r * 0.10);
+      for (let k = -1; k <= 1; k++) {
+        ctx.beginPath();
+        ctx.moveTo(k * r * 0.11, r * 1.12);
+        ctx.quadraticCurveTo(k * r * 0.16 + r * 0.14, r * 1.4,
+          k * r * 0.22 + r * 0.3 + Math.sin(time * 3.6 + sd + k) * r * 0.12, r * 1.68);
+        ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+    const glow = ctx.createRadialGradient(x, y, 0, x, y, r * 2.6);
+    glow.addColorStop(0, 'rgba(255,92,56,.42)');
+    glow.addColorStop(1, 'rgba(255,92,56,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(x, y, r * 2.6, 0, TAU); ctx.fill();
+    const paper = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r * 1.15);
+    paper.addColorStop(0, '#ffb27a');
+    paper.addColorStop(0.55, '#e8542e');
+    paper.addColorStop(1, '#9c2418');
+    ctx.fillStyle = paper;
+    ctx.beginPath(); ctx.ellipse(x, y, r * 0.84, r, 0, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(90,18,14,.75)';
+    ctx.lineWidth = Math.max(0.7, r * 0.09);
+    for (const k of [-0.5, 0, 0.5]) {
+      ctx.beginPath();
+      ctx.ellipse(x, y, Math.abs(k) * r * 0.84 + r * 0.08, r, 0, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#4a2430';
+    ctx.fillRect(x - r * 0.44, y - r * 1.14, r * 0.88, r * 0.24);
+    ctx.fillRect(x - r * 0.44, y + r * 0.92, r * 0.88, r * 0.24);
+    ctx.strokeStyle = 'rgba(232,189,99,.95)';      // the tassel the keeper ties on
+    ctx.lineWidth = Math.max(1, r * 0.14);
+    ctx.beginPath(); ctx.moveTo(x, y + r * 1.16);
+    ctx.quadraticCurveTo(x + r * 0.2, y + r * 1.5, x + r * 0.08, y + r * 1.85); ctx.stroke();
+  };
+  const reef = (x, y, r, sd) => {
+    /* Foam first, then wet rock, then the dry top the mast is bolted
+       to: the same nesting the painted shores use, at rock size.
+       Close up the rock also gets facets, because a smooth blob
+       this big is a potato and the valley's peaks are all facets. */
+    const blob = (cx2, cy2, rx, ry2, k = 1) => {
+      ctx.beginPath();
+      for (let i = 0; i <= 28; i++) {
+        const a = i / 28 * TAU;
+        const wob = 1 + k * (Math.sin(a * 3 + sd) * 0.13
+          + Math.sin(a * 6 + sd * 2) * 0.07);
+        const px = cx2 + Math.cos(a) * rx * wob;
+        const py = cy2 + Math.sin(a) * ry2 * wob - Math.max(0, -Math.sin(a)) * ry2 * 0.5;
+        if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+      }
+      ctx.closePath();
+    };
+    ctx.fillStyle = 'rgba(226,204,172,.80)';
+    blob(x, y + r * 0.16, r * 1.55, r * 0.34, 0.8); ctx.fill();
+    ctx.fillStyle = 'rgba(16,30,44,.9)';
+    blob(x, y + r * 0.10, r * 1.34, r * 0.30, 0.8); ctx.fill();
+    const rock = ctx.createLinearGradient(x - r, y - r, x + r, y + r * 0.3);
+    rock.addColorStop(0, '#2c2c40');
+    rock.addColorStop(0.62, '#453c46');
+    rock.addColorStop(1, '#7a5c48');               // the low sun finds the east face
+    ctx.fillStyle = rock;
+    blob(x, y, r * 1.12, r * 0.52); ctx.fill();
+    ctx.save();
+    blob(x, y, r * 1.12, r * 0.52); ctx.clip();
+    for (let i = 0; i < 7; i++) {
+      const fx = x + (hash2(i, sd * 10 | 0, 3) - 0.5) * r * 1.7;
+      const fy = y - r * 0.45 + hash2(i, sd * 10 | 0, 5) * r * 0.55;
+      ctx.fillStyle = i % 2 ? 'rgba(18,20,38,.42)' : 'rgba(255,196,132,.16)';
+      ctx.beginPath();
+      ctx.moveTo(fx, fy);
+      ctx.lineTo(fx + r * (0.22 + hash2(i, 7, 3) * 0.3), fy + r * 0.10);
+      ctx.lineTo(fx + r * 0.10, fy + r * (0.24 + hash2(i, 7, 5) * 0.2));
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.restore();
+    ctx.fillStyle = 'rgba(20,22,38,.55)';
+    blob(x - r * 0.34, y + r * 0.06, r * 0.62, r * 0.34); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,190,116,.85)';
+    ctx.lineWidth = Math.max(1.2, r * 0.07);
+    ctx.beginPath();
+    ctx.ellipse(x + r * 0.18, y - r * 0.10, r * 0.96, r * 0.5, -0.06, -1.15, 0.35);
+    ctx.stroke();
+    /* Foam scallops where the swell is actually arriving, and amber
+       on the water under the lamps, broken the way the harbour
+       breaks its own reflections. */
+    for (let i = 0; i < 10; i++) {
+      const a = 0.2 + (i / 9) * (Math.PI - 0.4);
+      const fx = x + Math.cos(a) * r * 1.5, fy = y + r * 0.16 + Math.sin(a) * r * 0.36;
+      ctx.strokeStyle = `rgba(232,208,174,${0.35 + hash2(i, sd * 3 | 0, 11) * 0.4})`;
+      ctx.lineWidth = Math.max(1, 2 * s);
+      ctx.beginPath();
+      ctx.ellipse(fx, fy, r * (0.14 + hash2(i, 13, 3) * 0.16), r * 0.06, -0.05,
+        0.15 * Math.PI, 0.9 * Math.PI);
+      ctx.stroke();
+    }
+    for (let i = 0; i < 9; i++) {
+      const yy = y + r * (0.42 + i * 0.20);
+      const ww = r * (0.9 - i * 0.06) * (0.6 + hash2(i, sd * 7 | 0, 3) * 0.7);
+      ctx.strokeStyle = `rgba(255,176,92,${0.5 - i * 0.045})`;
+      ctx.lineWidth = Math.max(1, (2.4 - i * 0.14) * s);
+      ctx.beginPath();
+      ctx.moveTo(x - ww / 2 + (hash2(i, 31, 5) - 0.5) * r * 0.5, yy);
+      ctx.lineTo(x + ww / 2 + (hash2(i, 31, 5) - 0.5) * r * 0.5, yy);
+      ctx.stroke();
+    }
+  };
+  const mast = (top, base, thick, near) => {
+    const at = (t) => [base[0] + (top[0] - base[0]) * t,
+      base[1] + (top[1] - base[1]) * t];
+    /* Splayed legs and their braces first, under the mast: a single
+       pole this tall is a flagpole, a tripod is a structure somebody
+       trusts with a season of storms. */
+    const hip = at(0.24);
+    const spread = ry * (near ? 0.30 : 0.24);
+    for (const dir of [-1, 1]) {
+      const foot = [base[0] + dir * spread, base[1] + (dir > 0 ? 6 : -2) * s];
+      line(foot, hip, 'rgba(26,20,32,.96)', thick * 0.72);
+      line([foot[0] + thick * 0.22, foot[1]], [hip[0] + thick * 0.22, hip[1]],
+        'rgba(255,196,130,.55)', thick * 0.22);
+      const mid = [(foot[0] + hip[0]) / 2, (foot[1] + hip[1]) / 2];
+      line(mid, at(0.09), 'rgba(30,24,36,.9)', thick * 0.4);
+      line([foot[0] * 0.72 + hip[0] * 0.28, foot[1] * 0.72 + hip[1] * 0.28],
+        at(0.17), 'rgba(30,24,36,.75)', thick * 0.26);   // the second brace, close-up carpentry
+      ctx.fillStyle = '#332b3a';                   // the bolted shoe on the rock
+      ctx.beginPath();
+      ctx.ellipse(foot[0], foot[1] + 2 * s, thick * 1.15, thick * 0.5, 0, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,202,138,.9)';
+      for (const dx of [-0.5, 0.5]) {
+        ctx.beginPath();
+        ctx.arc(foot[0] + dx * thick, foot[1] + 1 * s, Math.max(1.2, thick * 0.13), 0, TAU);
         ctx.fill();
       }
     }
-    drawPaperLantern(ctx, x, y, s, time, {
-      seed: j * 3 + 1,
-      tilt: lean + sway * 0.07,
-      bright,
-      wr: 0.60 + hash2(j, 61, 19) * 0.34,
-      ribs: 2 + (hash2(j, 61, 23) * 3 | 0),
-      paper: hash2(j, 61, 29) < 0.44 ? (j % 2) : 2 + (hash2(j, 61, 31) * 5 | 0),
-      wind: 0.3 + sway * 0.2,
-      /* Tight haloes on the ring: two dozen full-size additive glows
-         shoulder to shoulder merge into one luminous tube and swallow
-         the paper they belong to. */
-      glowScale: 0.58,
-    });
-    /* A small companion tied on beside some of them — a child's lantern,
-       or last year's kept for luck. Clusters are what finally kill the
-       copy-paste rhythm. */
-    if (hash2(j, 67, 3) > 0.72) {
-      const side = hash2(j, 67, 5) > 0.5 ? 1 : -1;
-      const cs = s * (0.36 + hash2(j, 67, 7) * 0.24);
-      const cxp = x + side * (s * 0.95 + cs * 0.5) + sway * 3.2;
-      const cyp = y + s * (0.25 + hash2(j, 67, 9) * 0.7);
-      ctx.strokeStyle = 'rgba(46,36,34,.85)'; ctx.lineWidth = 1.1;
+    /* The mast itself, tapered by drawing it in stations: dark timber
+       with the sunset down its east edge, grain along the shaded side,
+       and the postal service's own cream-and-red bands up the top
+       half -- the paint that says whose gate this is before the
+       banner gets a chance to. */
+    const N = 30;
+    for (let i = 0; i < N; i++) {
+      const t0 = i / N, t1 = (i + 1.06) / N;
+      const wdt = thick * (1 - t0 * 0.52);
+      line(at(t0), at(t1), '#241c2c', wdt + 2.6 * s);
+      line(at(t0), at(t1), i % 2 ? '#4c3644' : '#573e46', wdt);
+      line([at(t0)[0] + wdt * 0.30, at(t0)[1]], [at(t1)[0] + wdt * 0.30, at(t1)[1]],
+        'rgba(255,202,138,.9)', Math.max(1.1 * s, wdt * 0.26));
+      if (s > 0.55) {                              // grain, only where the camera can see it
+        line([at(t0)[0] - wdt * 0.18, at(t0)[1]], [at(t1)[0] - wdt * 0.14, at(t1)[1]],
+          'rgba(28,20,32,.55)', Math.max(0.8, wdt * 0.10));
+        line([at(t0)[0] + wdt * 0.02, at(t0)[1]], [at(t1)[0] + wdt * 0.06, at(t1)[1]],
+          'rgba(255,214,168,.28)', Math.max(0.8, wdt * 0.08));
+      }
+    }
+    const bandT = ry * 0.065 / Math.max(1, Math.hypot(top[0] - base[0], top[1] - base[1]));
+    for (const [t, col] of [[0.30, '#e9d3a4'], [0.40, '#b23a2e'], [0.58, '#e9d3a4'],
+      [0.66, '#b23a2e'], [0.78, '#e9d3a4'], [0.86, '#b23a2e'], [0.95, '#e9d3a4']]) {
+      const wdt = thick * (1 - t * 0.52);
+      line(at(t), at(t + bandT), col, wdt + 1.8 * s);
+      line([at(t)[0] + wdt * 0.30, at(t)[1]],
+        [at(t + bandT)[0] + wdt * 0.30, at(t + bandT)[1]],
+        'rgba(255,226,178,.85)', Math.max(1 * s, wdt * 0.24));
+    }
+    /* Ladder rungs up the shaded side, because somebody climbs this
+       thing at dusk with a taper, and the keeper's platform where the
+       ropes are made fast -- with a rail, a coil of spare rope and,
+       on the near mast, the keeper herself. */
+    for (let i = 0; i < 13; i++) {
+      const t = 0.08 + i * 0.062, p = at(t);
+      const wdt = thick * (1 - t * 0.52);
+      line([p[0] - wdt * 1.3, p[1]], [p[0] - wdt * 0.2, p[1]],
+        'rgba(18,14,28,.92)', Math.max(1.2 * s, thick * 0.16));
+      line([p[0] - wdt * 1.3, p[1] - 1.4 * s], [p[0] - wdt * 0.2, p[1] - 1.4 * s],
+        'rgba(255,202,138,.4)', Math.max(0.8, thick * 0.07));
+    }
+    const deck = at(0.90), dw = ry * (near ? 0.40 : 0.33);
+    line([deck[0] - dw * 0.3, at(0.80)[1]], [deck[0] + dw * 0.62, deck[1] + 4 * s],
+      'rgba(26,20,32,.95)', thick * 0.4);
+    line([deck[0] + dw * 0.1, at(0.815)[1]], [deck[0] - dw * 0.38, deck[1] + 6 * s],
+      'rgba(26,20,32,.85)', thick * 0.3);
+    ctx.fillStyle = '#2e2233';
+    ctx.beginPath();
+    ctx.moveTo(deck[0] - dw * 0.42, deck[1] + 5 * s);
+    ctx.lineTo(deck[0] + dw * 0.72, deck[1] + 1 * s);
+    ctx.lineTo(deck[0] + dw * 0.72, deck[1] + 9 * s);
+    ctx.lineTo(deck[0] - dw * 0.42, deck[1] + 13 * s);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#6b4c3e';
+    ctx.beginPath();
+    ctx.moveTo(deck[0] - dw * 0.42, deck[1] + 5 * s);
+    ctx.lineTo(deck[0] + dw * 0.72, deck[1] + 1 * s);
+    ctx.lineTo(deck[0] + dw * 0.60, deck[1] - 3 * s);
+    ctx.lineTo(deck[0] - dw * 0.30, deck[1] + 1 * s);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(30,20,30,.7)';         // deck planks
+    ctx.lineWidth = Math.max(0.8, 1.4 * s);
+    for (let i = 1; i < 5; i++) {
+      const t = i / 5;
       ctx.beginPath();
-      ctx.moveTo(ax, ay);
-      ctx.quadraticCurveTo((ax + cxp) / 2 + side * 4, (ay + cyp) / 2, cxp, cyp - cs * 1.08);
+      ctx.moveTo(deck[0] + dw * (-0.42 + t * 1.14), deck[1] + (5 - t * 4) * s);
+      ctx.lineTo(deck[0] + dw * (-0.30 + t * 0.90), deck[1] + (1 - t * 4) * s);
       ctx.stroke();
-      drawPaperLantern(ctx, cxp, cyp, cs, time, {
-        seed: j * 7 + 5,
-        tilt: (hash2(j, 67, 11) - 0.5) * 0.7 + sway * 0.12,
-        bright: clamp(bright * (0.7 + hash2(j, 67, 13) * 0.5), 0.4, 1.1),
-        wr: 0.62 + hash2(j, 67, 17) * 0.3,
-        ribs: 2,
-        paper: 2 + (hash2(j, 67, 19) * 5 | 0),
-        glowScale: 0.58,
-      });
+    }
+    if (s > 0.55) {
+      /* Rail on the outboard edge and the rope coil somebody left
+         there, because a platform with nothing on it is a shelf. */
+      const railY = deck[1] - ry * 0.11;
+      for (const t of [0.55, 0.72]) {
+        line([deck[0] + dw * t, deck[1] + 2 * s], [deck[0] + dw * t, railY],
+          'rgba(26,20,32,.95)', Math.max(1.4, 2.6 * s));
+      }
+      line([deck[0] + dw * 0.40, railY + 3 * s], [deck[0] + dw * 0.74, railY],
+        'rgba(26,20,32,.95)', Math.max(1.4, 2.6 * s));
+      ctx.strokeStyle = 'rgba(226,198,150,.9)';
+      for (let i = 0; i < 3; i++) {
+        ctx.lineWidth = Math.max(1, 2 * s);
+        ctx.beginPath();
+        ctx.ellipse(deck[0] - dw * 0.24, deck[1] + (2 - i * 3) * s,
+          dw * (0.13 - i * 0.02), dw * 0.045, 0, 0, TAU);
+        ctx.stroke();
+      }
+      if (near) {
+        /* The keeper, up where she works, waving the courier through
+           with her taper still lit. Silhouette and one warm point --
+           the village crowds are painted at exactly this weight. */
+        const kx = deck[0] + dw * 0.48, ky = deck[1] + 1 * s, kh = ry * 0.20;
+        ctx.fillStyle = '#1c1628';
+        ctx.beginPath();                            // skirt and coat
+        ctx.moveTo(kx - kh * 0.16, ky);
+        ctx.quadraticCurveTo(kx - kh * 0.10, ky - kh * 0.55, kx - kh * 0.07, ky - kh * 0.78);
+        ctx.lineTo(kx + kh * 0.10, ky - kh * 0.78);
+        ctx.quadraticCurveTo(kx + kh * 0.14, ky - kh * 0.5, kx + kh * 0.17, ky);
+        ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.arc(kx + kh * 0.02, ky - kh * 0.88, kh * 0.11, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#b23a2e';                  // her scarf, postal red
+        ctx.beginPath();
+        ctx.moveTo(kx, ky - kh * 0.80);
+        ctx.quadraticCurveTo(kx - kh * 0.3, ky - kh * 0.86 + Math.sin(time * 3.1) * kh * 0.05,
+          kx - kh * 0.46, ky - kh * 0.72 + Math.sin(time * 3.7) * kh * 0.08);
+        ctx.quadraticCurveTo(kx - kh * 0.24, ky - kh * 0.70, kx, ky - kh * 0.72);
+        ctx.closePath(); ctx.fill();
+        const wave = Math.sin(time * 4.4) * 0.35;
+        ctx.strokeStyle = '#1c1628';
+        ctx.lineWidth = Math.max(1.6, kh * 0.09);
+        ctx.beginPath();                            // the waving arm
+        ctx.moveTo(kx - kh * 0.04, ky - kh * 0.74);
+        ctx.quadraticCurveTo(kx - kh * 0.26, ky - kh * 0.92,
+          kx - kh * (0.30 + wave * 0.1), ky - kh * (1.08 + wave * 0.08));
+        ctx.stroke();
+        ctx.beginPath();                            // the taper arm, held low
+        ctx.moveTo(kx + kh * 0.08, ky - kh * 0.72);
+        ctx.lineTo(kx + kh * 0.30, ky - kh * 0.58);
+        ctx.stroke();
+        const fl = ctx.createRadialGradient(kx + kh * 0.34, ky - kh * 0.66, 0,
+          kx + kh * 0.34, ky - kh * 0.66, kh * 0.4);
+        fl.addColorStop(0, 'rgba(255,214,140,.95)');
+        fl.addColorStop(0.4, 'rgba(255,170,80,.5)');
+        fl.addColorStop(1, 'rgba(255,170,80,0)');
+        ctx.fillStyle = fl;
+        ctx.beginPath(); ctx.arc(kx + kh * 0.34, ky - kh * 0.66, kh * 0.4, 0, TAU); ctx.fill();
+      }
+    }
+    return at;
+  };
+  const guy = (top, base, dir) => {
+    const anchor = dir < 0 ? [base[0] - ry * 0.92, base[1] - ry * 0.10]
+      : [base[0] + ry * 0.86, base[1] + 10 * s];
+    rope([top[0], top[1] + ry * 0.14], anchor, ry * 0.08, 1.6);
+    const p = sagPt([top[0], top[1] + ry * 0.14], anchor, ry * 0.08, 0.55);
+    const fs = ry * 0.115;
+    ctx.fillStyle = dir < 0 ? '#c95f4c' : '#2fae9f';
+    ctx.beginPath();
+    ctx.moveTo(p[0], p[1]);
+    ctx.lineTo(p[0] + dir * fs * 1.5, p[1] + fs * 0.3 + Math.sin(time * 3.4 + dir) * fs * 0.16);
+    ctx.lineTo(p[0], p[1] + fs * 0.85);
+    ctx.closePath(); ctx.fill();
+    if (dir < 0) {                                 // the buoy itself, red over cream
+      const br = Math.max(4 * s, ry * 0.11);
+      ctx.fillStyle = 'rgba(226,204,172,.8)';
+      ctx.beginPath(); ctx.ellipse(anchor[0], anchor[1] + br * 0.5, br * 1.7, br * 0.42, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#e9d3a4';
+      ctx.beginPath(); ctx.ellipse(anchor[0], anchor[1], br * 1.05, br * 0.78, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#b23a2e';
+      ctx.beginPath(); ctx.ellipse(anchor[0], anchor[1] - br * 0.34, br * 0.92, br * 0.5, 0, Math.PI, TAU); ctx.fill();
+      ctx.fillRect(anchor[0] - br * 1.05, anchor[1] - br * 0.10, br * 2.1, br * 0.3);
+      line([anchor[0], anchor[1] - br * 0.8], [anchor[0], anchor[1] - br * 1.7],
+        'rgba(26,20,32,.95)', Math.max(1.2, 2.4 * s));
+      lantern(anchor[0], anchor[1] - br * 1.95, Math.max(3.5 * s, ry * 0.055), true, seed + 91);
+    } else {
+      ctx.fillStyle = '#332b3a';                   // the anchor block on the shore
+      ctx.beginPath();
+      ctx.ellipse(anchor[0], anchor[1], ry * 0.10, ry * 0.05, 0, 0, TAU); ctx.fill();
+    }
+  };
+  const strand = (top, inward, rBase, sd, front) => {
+    /* The side strands, hung inside the masts on their own cords. Four
+       lamps a side and no more, the cruise gate's rule kept: the
+       strands stop a third of the way down the opening, because a gate
+       is lit where the aeroplane passes and the masts below are
+       carpentry, not a circle waiting to be closed. The near strand
+       drops a soft shadow first, because those lanterns pass in front
+       of a sunlit wing and without it they read as a sticker. */
+    const x = top[0] + inward * ry * 0.20;
+    const y0 = top[1] + ry * 0.16, y1 = cy + ry * 0.28;
+    ctx.strokeStyle = 'rgba(24,18,30,.94)';
+    ctx.lineWidth = Math.max(1.6, 3.2 * s);
+    ctx.beginPath(); ctx.moveTo(top[0], top[1] + ry * 0.08);
+    ctx.quadraticCurveTo(x + inward * ry * 0.05, (y0 + y1) / 2, x, y1);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,216,160,.6)';
+    ctx.lineWidth = Math.max(0.8, 1.3 * s);
+    ctx.beginPath(); ctx.moveTo(top[0] + 1.6 * s, top[1] + ry * 0.08);
+    ctx.quadraticCurveTo(x + inward * ry * 0.05 + 1.6 * s, (y0 + y1) / 2, x + 1.6 * s, y1);
+    ctx.stroke();
+    for (let i = 0; i < 4; i++) {
+      const t = i / 3;
+      const sway = Math.sin(time * 1.3 + sd + i * 1.9) * ry * 0.03 * (0.4 + t);
+      const lx = x + sway + inward * ry * 0.05 * Math.sin(t * Math.PI);
+      const ly = y0 + ry * 0.14 + (y1 - y0 - ry * 0.14) * t;
+      const r = rBase * (0.94 + hash2(i, sd * 13, 3) * 0.14);
+      line([lx - sway, ly - r * 1.4], [lx, ly - r * 1.05],
+        'rgba(30,22,30,.95)', Math.max(1.2, 2.2 * s));
+      if (front) {
+        for (const [grow, alpha] of [[1.5, 0.10], [1.18, 0.14], [0.95, 0.16]]) {
+          ctx.fillStyle = `rgba(9,13,36,${alpha})`;
+          ctx.beginPath();
+          ctx.ellipse(lx - r * 0.34, ly + r * 0.30, r * grow * 0.8, r * grow, 0.1, 0, TAU);
+          ctx.fill();
+        }
+      }
+      lantern(lx, ly, r, false, seed + sd * 17 + i * 3 + 1);
+    }
+  };
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (layer !== 'front') {
+    /* The mouth: deep air inside the opening, and open at the bottom.
+       The ring clipped a dark pool to its circle; a gate's shade is a
+       feathered trapezoid between the masts that gives out before the
+       village, so the cream fuselage still reads as the brightest
+       solid in the frame and the valley shows through underneath her
+       instead of a painted disc. Inset passes rather than a blur,
+       because this draws live every frame. */
+    const mouthTop = cy - ry * 1.10, mouthBot = cy + ry * 0.72;
+    for (let i = 0; i < 5; i++) {
+      const inset = i * ry * 0.13;
+      const g = ctx.createLinearGradient(0, mouthTop, 0, mouthBot);
+      g.addColorStop(0, 'rgba(8,14,42,.10)');
+      g.addColorStop(0.45, 'rgba(9,18,50,.085)');
+      g.addColorStop(1, 'rgba(12,26,60,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(topFar[0] + inset * 0.4, mouthTop + i * ry * 0.03);
+      ctx.lineTo(topNear[0] - inset * 0.4, mouthTop - ry * 0.06 + i * ry * 0.03);
+      ctx.lineTo(topNear[0] + ry * 0.06 - inset, mouthBot);
+      ctx.lineTo(topFar[0] - ry * 0.02 + inset, mouthBot - ry * 0.16);
+      ctx.closePath(); ctx.fill();
+    }
+    /* Dust hugs the crown, where the lanterns actually light the air.
+       It used to ride the rim of the circle; the rim is a beam and two
+       strands now, so the motes gather there instead. */
+    for (let i = 0; i < 14; i++) {
+      const t = hash2(i, 51 + seed, 3);
+      const x = topFar[0] + (topNear[0] - topFar[0]) * t
+        + Math.sin(time * 0.6 + i * 2.1) * ry * 0.05;
+      const y = cy - ry * (1.02 - hash2(i, 51, 5) * 0.5)
+        + Math.cos(time * 0.5 + i * 1.7) * ry * 0.04;
+      const tw = 0.5 + 0.5 * Math.sin(time * 4 + i * 2.7);
+      ctx.fillStyle = `rgba(255,224,170,${0.10 + tw * 0.22})`;
+      const ds = (1 + hash2(i, 51, 7) * 1.6) * Math.max(0.6, s);
+      ctx.fillRect(x - ds / 2, y - ds / 2, ds, ds);
+    }
+
+    reef(baseFar[0], baseFar[1] + 4 * s, ry * 0.37, 1.7 + seed);
+    guy(topFar, baseFar, -1);
+    mast(topFar, baseFar, Math.max(6 * s, ry * 0.125), false);
+    /* The far mast's spare lanterns, crated at its foot with one lid
+       off -- the close-up evidence that the paper gets replaced. */
+    if (s > 0.55) {
+      const bx = baseFar[0] + ry * 0.30, by = baseFar[1] + ry * 0.05;
+      for (const [ox, oy, w2] of [[0, 0, 0.20], [0.17, 0.03, 0.17], [0.05, -0.11, 0.16]]) {
+        const x = bx + ox * ry, y = by + oy * ry, cw = w2 * ry, ch = cw * 0.62;
+        ctx.fillStyle = '#3a2c3e'; ctx.fillRect(x - cw / 2, y - ch, cw, ch);
+        ctx.fillStyle = '#57433c'; ctx.fillRect(x - cw / 2, y - ch, cw * 0.66, ch);
+        ctx.strokeStyle = 'rgba(22,16,30,.9)'; ctx.lineWidth = Math.max(1, 1.8 * s);
+        ctx.strokeRect(x - cw / 2, y - ch, cw, ch);
+        ctx.beginPath();
+        ctx.moveTo(x - cw / 2, y - ch * 0.5); ctx.lineTo(x + cw / 2, y - ch * 0.5);
+        ctx.moveTo(x - cw / 6, y - ch); ctx.lineTo(x - cw / 6, y);
+        ctx.moveTo(x + cw / 6, y - ch); ctx.lineTo(x + cw / 6, y);
+        ctx.stroke();
+      }
+      lantern(bx + ry * 0.05, by - ry * 0.20, ry * 0.075, false, seed + 77);
+    }
+
+    /* The beam. One great red-painted timber across the heads, ends
+       swept up and capped in cream, is what makes this a gate at a
+       glance and at a fifth of the frame -- ropes alone were a diagram
+       of one. It overhangs both masts the way harbour gates do, and the
+       postal red ties it to the banner, the bands and the aeroplane's
+       own paint in one look. Close up it also carries its grain, its
+       plank seams and the iron straps with their bolts. */
+    const a = [topFar[0] - ry * 0.32, topFar[1] - ry * 0.07];
+    const b = [topNear[0] + ry * 0.38, topNear[1] - ry * 0.10];
+    const thickB = Math.max(7 * s, ry * 0.135);
+    const beamPt = (t) => [a[0] + (b[0] - a[0]) * t,
+      a[1] + (b[1] - a[1]) * t + Math.sin(t * Math.PI) * ry * 0.05
+      - Math.pow(Math.abs(t - 0.5) * 2, 3) * ry * 0.07];
+    for (const [style, wd, dy] of [
+      ['rgba(22,14,34,.97)', thickB + 5 * s, 2.5 * s],
+      ['#5e1f28', thickB, thickB * 0.16],
+      ['#a8322a', thickB * 0.82, -thickB * 0.06],
+      ['#c94a34', thickB * 0.46, -thickB * 0.24],
+      ['rgba(255,214,156,.95)', Math.max(1.6 * s, thickB * 0.14), -thickB * 0.44],
+    ]) {
+      ctx.strokeStyle = style; ctx.lineWidth = wd; ctx.lineCap = 'butt';
+      ctx.beginPath();
+      for (let i = 0; i <= 28; i++) {
+        const p = beamPt(i / 28);
+        if (i) ctx.lineTo(p[0], p[1] + dy); else ctx.moveTo(p[0], p[1] + dy);
+      }
+      ctx.stroke();
+    }
+    ctx.lineCap = 'round';
+    if (s > 0.55) {
+      for (const [dy, style, wd] of [[thickB * 0.10, 'rgba(70,20,26,.55)', 2],
+        [thickB * 0.30, 'rgba(70,20,26,.4)', 1.6], [-thickB * 0.02, 'rgba(255,190,140,.35)', 1.6]]) {
+        ctx.strokeStyle = style; ctx.lineWidth = wd * s;
+        ctx.beginPath();
+        for (let i = 0; i <= 28; i++) {
+          const p = beamPt(i / 28);
+          const wob = Math.sin(i * 1.7 + dy) * 1.2 * s;
+          if (i) ctx.lineTo(p[0], p[1] + dy + wob); else ctx.moveTo(p[0], p[1] + dy + wob);
+        }
+        ctx.stroke();
+      }
+      /* Plank seams where the beam was scarfed from shorter timbers. */
+      ctx.strokeStyle = 'rgba(56,16,24,.8)';
+      ctx.lineWidth = Math.max(1.2, 2.4 * s);
+      for (const t of [0.30, 0.55, 0.79]) {
+        const p = beamPt(t);
+        ctx.beginPath();
+        ctx.moveTo(p[0] - 3 * s, p[1] - thickB * 0.42);
+        ctx.lineTo(p[0] + 3 * s, p[1] + thickB * 0.42);
+        ctx.stroke();
+      }
+    }
+    /* Cream end caps, and the far iron strap. The near strap paints
+       with the near mast, in front, so the joint closes over the
+       aeroplane instead of behind her. */
+    for (const t of [0, 1]) {
+      const p = beamPt(t);
+      ctx.fillStyle = '#e9d3a4';
+      ctx.beginPath();
+      ctx.ellipse(p[0], p[1], thickB * 0.22, thickB * 0.58, t ? -0.12 : 0.12, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(46,20,28,.95)';
+      ctx.lineWidth = Math.max(1.2, 2 * s); ctx.stroke();
+      ctx.strokeStyle = 'rgba(150,104,66,.7)';       // end grain
+      ctx.lineWidth = Math.max(0.8, 1.4 * s);
+      for (const k of [0.45, 0.75]) {
+        ctx.beginPath();
+        ctx.ellipse(p[0], p[1], thickB * 0.22 * k, thickB * 0.58 * k, t ? -0.12 : 0.12, 0, TAU);
+        ctx.stroke();
+      }
+    }
+    const strap = (top) => {
+      ctx.fillStyle = '#241c2c';
+      ctx.fillRect(top[0] - ry * 0.10, top[1] - ry * 0.17, ry * 0.20, ry * 0.26);
+      ctx.fillStyle = 'rgba(255,202,138,.9)';
+      for (const dy of [0.05, 0.15]) {
+        for (const dx of [-0.05, 0.05]) {
+          ctx.beginPath();
+          ctx.arc(top[0] + ry * dx, top[1] - ry * 0.17 + ry * dy,
+            Math.max(1.4, ry * 0.022), 0, TAU);
+          ctx.fill();
+        }
+      }
+    };
+    strap(topFar);
+    /* Short hangers from the beam to the lantern rope, so the rope's
+       sag is visibly somebody's decision. */
+    for (const t of [0.22, 0.5, 0.78]) {
+      const p = beamPt(0.10 + t * 0.80);
+      line([p[0], p[1] + thickB * 0.4], [p[0], p[1] + ry * 0.20],
+        'rgba(30,22,30,.95)', Math.max(1.4, 2.8 * s));
+    }
+
+    /* Two ropes between the heads. The high one carries the festival
+       bunting; the low one carries the paper, and the banner hangs at
+       its crown where the sag puts it. */
+    const headFar = [topFar[0], topFar[1] - ry * 0.02];
+    const headNear = [topNear[0], topNear[1] - ry * 0.02];
+    rope(headFar, headNear, ry * 0.06, 2.0);
+    const flagCols = ['#c95f4c', '#2fae9f', '#e8bd63', '#a34e6e', '#6883c4', '#e88a5a'];
+    for (let i = 0; i < 13; i++) {
+      const t = 0.035 + i * 0.074;
+      const p = sagPt(headFar, headNear, ry * 0.06, t);
+      const q = sagPt(headFar, headNear, ry * 0.06, t + 0.048);
+      const fs = ry * 0.115 * (0.85 + hash2(i, 59 + seed, 3) * 0.3);
+      const flutter = Math.sin(time * 4.2 + i * 1.8) * fs * 0.22;
+      ctx.fillStyle = flagCols[i % flagCols.length];
+      ctx.beginPath();
+      ctx.moveTo(p[0], p[1]);
+      ctx.lineTo(q[0], q[1]);
+      ctx.lineTo((p[0] + q[0]) / 2 + flutter, (p[1] + q[1]) / 2 + fs);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(10,16,36,.30)';
+      ctx.beginPath();
+      ctx.moveTo((p[0] + q[0]) / 2, (p[1] + q[1]) / 2);
+      ctx.lineTo(q[0], q[1]);
+      ctx.lineTo((p[0] + q[0]) / 2 + flutter, (p[1] + q[1]) / 2 + fs);
+      ctx.closePath(); ctx.fill();
+    }
+    const lowFar = [topFar[0] + ry * 0.05, topFar[1] + ry * 0.08];
+    const lowNear = [topNear[0] - ry * 0.05, topNear[1] + ry * 0.08];
+    rope(lowFar, lowNear, ry * 0.09, 2.6);
+    /* Lashings where the ropes meet the timber, so nothing merely touches. */
+    for (const p of [headFar, lowFar]) {
+      ctx.strokeStyle = 'rgba(226,198,150,.95)';
+      ctx.lineWidth = Math.max(1.4, 2.8 * s);
+      for (let i = -1; i <= 1; i++) {
+        ctx.beginPath();
+        ctx.moveTo(p[0] - ry * 0.08, p[1] + i * 4.5 * s);
+        ctx.lineTo(p[0] + ry * 0.08, p[1] + i * 4.5 * s + 2 * s);
+        ctx.stroke();
+      }
+    }
+    strand(topFar, 1, Math.max(7 * s, ry * 0.115), 2, false);
+
+    /* The crown: six big paper lanterns flanking the banner, hung on
+       short strings so the sway has somewhere to come from. Six, the
+       cruise gate's count, because the two cameras have to agree
+       about how many lamps the village hung. */
+    for (const t of [0.070, 0.175, 0.275, 0.725, 0.825, 0.930]) {
+      const p = sagPt(lowFar, lowNear, ry * 0.09, t);
+      const r = Math.max(7.5 * s, ry * (0.118 + t * 0.022)
+        * (0.95 + hash2(t * 100 | 0, 61 + seed, 3) * 0.12));
+      const drop = ry * 0.04 + r * 0.95;
+      const sway = Math.sin(time * 1.5 + t * 17) * ry * 0.03;
+      line(p, [p[0] + sway, p[1] + drop - r * 1.05], 'rgba(30,22,30,.95)',
+        Math.max(1.2, 2.4 * s));
+      lantern(p[0] + sway, p[1] + drop, r, false, seed + (t * 100 | 0));
+    }
+    /* The postal banner at the crown -- red cloth, a cream envelope,
+       gold fringe, bellied by the same wind that moves the bunting.
+       It's the one saturated rectangle in the sky, which is exactly
+       what survives a shrink as "somebody's gate" instead of "a
+       target", and close up the envelope gets its stamp and its
+       address lines. */
+    {
+      const a2 = sagPt(lowFar, lowNear, ry * 0.09, 0.345);
+      const b2 = sagPt(lowFar, lowNear, ry * 0.09, 0.635);
+      const bw = b2[0] - a2[0], bh = ry * 0.36;
+      const belly = Math.sin(time * 2.2) * ry * 0.025;
+      const pt2 = (t, v) => [a2[0] + bw * t,
+        a2[1] + (b2[1] - a2[1]) * t + Math.sin(t * Math.PI) * ry * 0.02
+        + v * bh + Math.sin(t * Math.PI) * v * (ry * 0.035 + belly)];
+      ctx.fillStyle = 'rgba(20,14,40,.55)';          // its shade on the sky
+      ctx.beginPath();
+      for (let i = 0; i <= 12; i++) { const p = pt2(i / 12, 0); i ? ctx.lineTo(p[0] + 5 * s, p[1] + 7 * s) : ctx.moveTo(p[0] + 5 * s, p[1] + 7 * s); }
+      for (let i = 12; i >= 0; i--) { const p = pt2(i / 12, 1); ctx.lineTo(p[0] + 5 * s, p[1] + 7 * s); }
+      ctx.closePath(); ctx.fill();
+      const cloth = ctx.createLinearGradient(a2[0], a2[1], b2[0], a2[1] + bh);
+      cloth.addColorStop(0, '#7e2230');
+      cloth.addColorStop(0.5, '#b23a2e');
+      cloth.addColorStop(1, '#d05438');
+      ctx.fillStyle = cloth;
+      ctx.beginPath();
+      for (let i = 0; i <= 12; i++) { const p = pt2(i / 12, 0); i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
+      for (let i = 12; i >= 0; i--) { const p = pt2(i / 12, 1); ctx.lineTo(p[0], p[1]); }
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(46,16,24,.95)';
+      ctx.lineWidth = Math.max(1.4, 2.8 * s);
+      ctx.stroke();
+      /* Fold shading, then the cream hem the village sewed round it. */
+      for (let i = 1; i < 6; i++) {
+        const t = i / 6;
+        ctx.strokeStyle = i % 2 ? 'rgba(70,14,22,.45)' : 'rgba(255,170,120,.35)';
+        ctx.lineWidth = Math.max(2, ry * 0.045);
+        ctx.beginPath();
+        for (let j = 0; j <= 6; j++) { const p = pt2(t, j / 6); j ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#f0dcb0';
+      ctx.lineWidth = Math.max(1.4, 3.2 * s);
+      ctx.beginPath();
+      for (let i = 0; i <= 12; i++) { const p = pt2(0.05 + i / 12 * 0.9, 0.10); i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
+      for (let i = 12; i >= 0; i--) { const p = pt2(0.05 + i / 12 * 0.9, 0.90); ctx.lineTo(p[0], p[1]); }
+      ctx.closePath(); ctx.stroke();
+      /* The envelope, big enough to be the point. */
+      const c = pt2(0.5, 0.5), ew = bw * 0.48, eh = bh * 0.50;
+      ctx.save();
+      ctx.translate(c[0], c[1]);
+      ctx.rotate(Math.atan2(b2[1] - a2[1], bw) * 0.7);
+      ctx.fillStyle = 'rgba(40,14,24,.5)';
+      ctx.fillRect(-ew / 2 + 3 * s, -eh / 2 + 4 * s, ew, eh);
+      ctx.fillStyle = '#f6e7c4';
+      ctx.fillRect(-ew / 2, -eh / 2, ew, eh);
+      ctx.strokeStyle = 'rgba(90,52,36,.95)';
+      ctx.lineWidth = Math.max(1.2, 2.4 * s);
+      ctx.strokeRect(-ew / 2, -eh / 2, ew, eh);
+      ctx.beginPath();
+      ctx.moveTo(-ew / 2, -eh / 2); ctx.lineTo(0, eh * 0.12); ctx.lineTo(ew / 2, -eh / 2);
+      ctx.moveTo(-ew / 2, eh / 2); ctx.lineTo(-ew * 0.12, 0);
+      ctx.moveTo(ew / 2, eh / 2); ctx.lineTo(ew * 0.12, 0);
+      ctx.stroke();
+      if (s > 0.55) {
+        /* The stamp in the corner, teal with a lantern on it, and the
+           cancellation waves the harbour office rolled across it. */
+        const sw = ew * 0.17, sh = eh * 0.30;
+        ctx.fillStyle = '#fff6e0';
+        ctx.fillRect(ew / 2 - sw - 3 * s, -eh / 2 + 3 * s, sw, sh);
+        ctx.fillStyle = '#2f8a80';
+        ctx.fillRect(ew / 2 - sw - 1 * s, -eh / 2 + 5 * s, sw - 4 * s, sh - 4 * s);
+        ctx.fillStyle = '#ffcb72';
+        ctx.beginPath();
+        ctx.ellipse(ew / 2 - sw / 2 - 3 * s, -eh / 2 + 3 * s + sh / 2,
+          sw * 0.20, sh * 0.28, 0, 0, TAU);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(60,50,70,.55)';
+        ctx.lineWidth = Math.max(1, 1.6 * s);
+        for (let i = 0; i < 3; i++) {
+          ctx.beginPath();
+          for (let j = 0; j <= 12; j++) {
+            const x = ew * 0.10 + j / 12 * ew * 0.36;
+            const y = -eh * 0.34 + i * eh * 0.13 + Math.sin(j * 1.9) * 2 * s;
+            j ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+          }
+          ctx.stroke();
+        }
+        ctx.strokeStyle = 'rgba(90,64,52,.6)';       // address lines
+        for (let i = 0; i < 2; i++) {
+          ctx.beginPath();
+          ctx.moveTo(-ew * 0.36, eh * (0.22 + i * 0.16));
+          ctx.lineTo(-ew * (0.36 - 0.30 + i * 0.08), eh * (0.22 + i * 0.16));
+          ctx.stroke();
+        }
+      }
+      ctx.fillStyle = '#b23a2e';                     // the wax seal
+      ctx.beginPath(); ctx.arc(0, eh * 0.10, Math.max(2.4, eh * 0.17), 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(255,200,140,.9)';
+      ctx.beginPath(); ctx.arc(-eh * 0.05, eh * 0.04, Math.max(1, eh * 0.06), 0, TAU); ctx.fill();
+      ctx.restore();
+      /* Gold fringe along the hem, and the ties up to the rope. */
+      ctx.strokeStyle = '#e8bd63';
+      ctx.lineWidth = Math.max(1.2, 2.6 * s);
+      for (let i = 0; i <= 16; i++) {
+        const p = pt2(i / 16, 1);
+        ctx.beginPath(); ctx.moveTo(p[0], p[1]);
+        ctx.lineTo(p[0] + Math.sin(time * 3 + i) * 2.4 * s, p[1] + ry * 0.085);
+        ctx.stroke();
+      }
+      for (const t of [0.02, 0.5, 0.98]) {
+        const p = pt2(t, 0);
+        const q = sagPt(lowFar, lowNear, ry * 0.09, 0.345 + t * 0.29);
+        line(q, p, 'rgba(226,198,150,.95)', Math.max(1.2, 2.4 * s));
+      }
+    }
+    /* The far beacon. The near one comes with the near mast. */
+    line([topFar[0], topFar[1] + ry * 0.06], [topFar[0], topFar[1] - ry * 0.10],
+      'rgba(26,20,32,.96)', Math.max(2, 4.4 * s));
+    lantern(topFar[0], topFar[1] - ry * 0.10 - Math.max(6 * s, ry * 0.115) * 0.85,
+      Math.max(6 * s, ry * 0.115), true, seed + 3);
+  }
+
+  if (layer !== 'back') {
+    /* The near side, whole and in front: reef, hut, mast, strand,
+       beacon and pennant. In the hero camera this is the layer
+       world.js paints after the aeroplane. */
+    guy(topNear, baseNear, 1);
+    reef(baseNear[0], baseNear[1] + 5 * s, ry * 0.45, 4.3 + seed);
+    /* The keeper's hut on the near reef: one lit window, a red roof,
+       crates of spare paper under the eaves and a barrel by the door.
+       Full-size charm that costs the thumbnail nothing, because it
+       sits in the shore's own dark and the lamps above it do the
+       talking at any shrink. */
+    {
+      const hx = baseNear[0] + ry * 0.62, hy = baseNear[1] + 6 * s;
+      const hw = ry * 0.44, hh = ry * 0.26;
+      ctx.fillStyle = '#241e34';
+      ctx.fillRect(hx - hw / 2, hy - hh, hw, hh);
+      ctx.fillStyle = '#3a2c3e';
+      ctx.fillRect(hx - hw / 2, hy - hh, hw * 0.62, hh);
+      if (s > 0.55) {
+        ctx.strokeStyle = 'rgba(18,14,30,.7)';       // wall planks
+        ctx.lineWidth = Math.max(0.8, 1.4 * s);
+        for (let i = 1; i < 6; i++) {
+          ctx.beginPath();
+          ctx.moveTo(hx - hw / 2 + i / 6 * hw, hy - hh);
+          ctx.lineTo(hx - hw / 2 + i / 6 * hw, hy);
+          ctx.stroke();
+        }
+      }
+      ctx.fillStyle = '#8c2f28';
+      ctx.beginPath();
+      ctx.moveTo(hx - hw * 0.62, hy - hh);
+      ctx.lineTo(hx - hw * 0.06, hy - hh * 1.52);
+      ctx.lineTo(hx + hw * 0.62, hy - hh);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,190,116,.8)';
+      ctx.lineWidth = Math.max(1.2, 2.2 * s);
+      ctx.beginPath();
+      ctx.moveTo(hx - hw * 0.06, hy - hh * 1.52);
+      ctx.lineTo(hx + hw * 0.62, hy - hh); ctx.stroke();
+      const win = ctx.createRadialGradient(hx, hy - hh * 0.5, 0, hx, hy - hh * 0.5, hw * 0.7);
+      win.addColorStop(0, 'rgba(255,190,100,.55)');
+      win.addColorStop(1, 'rgba(255,190,100,0)');
+      ctx.fillStyle = win;
+      ctx.beginPath(); ctx.arc(hx, hy - hh * 0.5, hw * 0.7, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#ffcf82';
+      ctx.fillRect(hx - hw * 0.30, hy - hh * 0.74, hw * 0.26, hh * 0.44);
+      ctx.strokeStyle = 'rgba(40,24,30,.95)';
+      ctx.lineWidth = Math.max(1, 1.8 * s);
+      ctx.strokeRect(hx - hw * 0.30, hy - hh * 0.74, hw * 0.26, hh * 0.44);
+      ctx.beginPath();
+      ctx.moveTo(hx - hw * 0.17, hy - hh * 0.74); ctx.lineTo(hx - hw * 0.17, hy - hh * 0.30);
+      ctx.moveTo(hx - hw * 0.30, hy - hh * 0.52); ctx.lineTo(hx - hw * 0.04, hy - hh * 0.52);
+      ctx.stroke();
+      ctx.fillStyle = '#1d1728';                     // the door, and its step
+      ctx.fillRect(hx + hw * 0.12, hy - hh * 0.82, hw * 0.22, hh * 0.82);
+      ctx.fillStyle = '#57433c';
+      ctx.fillRect(hx + hw * 0.08, hy - 3 * s, hw * 0.30, 3.5 * s);
+      lantern(hx + hw * 0.46, hy - hh * 0.86, Math.max(4 * s, ry * 0.07), false, seed + 55);
+      if (s > 0.55) {
+        /* Chimney smoke and the barrel of lamp oil by the door. */
+        ctx.fillStyle = '#332b3a';
+        ctx.fillRect(hx + hw * 0.24, hy - hh * 1.46, hw * 0.13, hh * 0.42);
+        for (let i = 0; i < 5; i++) {
+          const t = (time * 0.14 + i / 5) % 1;
+          ctx.fillStyle = `rgba(200,190,205,${0.30 * (1 - t)})`;
+          ctx.beginPath();
+          ctx.ellipse(hx + hw * 0.30 + t * ry * 0.22 + Math.sin(time + i * 2) * 3 * s,
+            hy - hh * 1.52 - t * ry * 0.30, (4 + t * 12) * s, (3 + t * 7) * s, 0, 0, TAU);
+          ctx.fill();
+        }
+        const bx = hx - hw * 0.72, bw2 = ry * 0.13, bh2 = ry * 0.18;
+        ctx.fillStyle = '#4c3644';
+        ctx.beginPath();
+        ctx.ellipse(bx, hy - bh2 / 2, bw2 / 2, bh2 / 2, 0, 0, TAU); ctx.fill();
+        ctx.strokeStyle = 'rgba(226,198,150,.8)';
+        ctx.lineWidth = Math.max(1, 2 * s);
+        for (const t of [0.22, 0.78]) {
+          ctx.beginPath();
+          ctx.ellipse(bx, hy - bh2 * t, bw2 / 2 * 0.96, bh2 * 0.07, 0, 0, Math.PI);
+          ctx.stroke();
+        }
+      }
+    }
+    mast(topNear, baseNear, Math.max(7 * s, ry * 0.15), true);
+    /* The near iron strap and rope lashings, over the beam's end. */
+    ctx.fillStyle = '#241c2c';
+    ctx.fillRect(topNear[0] - ry * 0.11, topNear[1] - ry * 0.18, ry * 0.22, ry * 0.28);
+    ctx.fillStyle = 'rgba(255,202,138,.9)';
+    for (const dy of [0.06, 0.17]) {
+      for (const dx of [-0.055, 0.055]) {
+        ctx.beginPath();
+        ctx.arc(topNear[0] + ry * dx, topNear[1] - ry * 0.18 + ry * dy,
+          Math.max(1.4, ry * 0.024), 0, TAU);
+        ctx.fill();
+      }
+    }
+    for (const p of [[topNear[0], topNear[1] - ry * 0.02],
+      [topNear[0] - ry * 0.05, topNear[1] + ry * 0.08]]) {
+      ctx.strokeStyle = 'rgba(226,198,150,.95)';
+      ctx.lineWidth = Math.max(1.4, 2.8 * s);
+      for (let i = -1; i <= 1; i++) {
+        ctx.beginPath();
+        ctx.moveTo(p[0] - ry * 0.09, p[1] + i * 4.5 * s);
+        ctx.lineTo(p[0] + ry * 0.09, p[1] + i * 4.5 * s + 2 * s);
+        ctx.stroke();
+      }
+    }
+    strand(topNear, -1, Math.max(8 * s, ry * 0.135), 5, layer === 'front');
+    /* Beacon lantern on the finial, red so the head reads at any size,
+       and a pennant off the near mast for the wind. */
+    line([topNear[0], topNear[1] + ry * 0.06], [topNear[0], topNear[1] - ry * 0.11],
+      'rgba(26,20,32,.96)', Math.max(2, 4.6 * s));
+    lantern(topNear[0], topNear[1] - ry * 0.11 - Math.max(6 * s, ry * 0.135) * 0.85,
+      Math.max(6 * s, ry * 0.135), true, seed + 9);
+    {
+      const p = [topNear[0], topNear[1] + ry * 0.04];
+      const fs = ry * 0.34;
+      const wave = Math.sin(time * 5.2) * fs * 0.10;
+      ctx.fillStyle = '#c94a3f';
+      ctx.beginPath();
+      ctx.moveTo(p[0], p[1]);
+      ctx.quadraticCurveTo(p[0] + fs * 0.55, p[1] - fs * 0.10 + wave,
+        p[0] + fs, p[1] + fs * 0.10 + wave * 1.6);
+      ctx.quadraticCurveTo(p[0] + fs * 0.55, p[1] + fs * 0.22 + wave,
+        p[0], p[1] + fs * 0.30);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#f0dcb0';
+      ctx.beginPath(); ctx.arc(p[0] + fs * 0.20, p[1] + fs * 0.13 + wave * 0.3,
+        Math.max(1.6, fs * 0.09), 0, TAU); ctx.fill();
     }
   }
   ctx.restore();
 }
 
-/* The near side of the ring, for world.js to paint over the aircraft.
-   Same centre the ring scene stages, so the two arcs always meet. */
+/* The near side of the gate, for world.js to paint over the aircraft.
+   Same station the ring scene stages, so the two halves always meet:
+   the near mast, its reef and hut, and the near lantern strand pass
+   in front of the near wingtip while the far side stays behind her. */
 export function drawLanternRingFront(ctx, w, h, time) {
-  drawRingArc(ctx, w * RING_STAGE.x, h * RING_STAGE.y, w * 0.155, h * RING_STAGE.ry, time, true);
+  drawPostalGate(ctx, w * RING_STAGE.x, h * RING_STAGE.y, h * RING_STAGE.ry, time, 'front');
 }
 
 
-/* The gates still to fly (v31). Once the hero gate turned edge-on to
-   the heading, the frame had room — and a reason — to show where the
-   course goes next: the same bamboo-and-paper ring, projected with
-   the same basis, stepping down to the right toward the shore
-   village the way the descent on the gauges says it should. Each
-   step gives up size, warmth and contrast to the air, and the
-   lanterns hang below their bamboo just like the near ones, so the
-   three gates read as one course in space instead of a logo with
-   copies. They stay well under the hero gate's light: this is the
-   road ahead, not a second subject.
-
-   V32 re-stations both of them, because the fatter projection
-   moved every edge. The old middle gate would have worn the
-   GOLDEN RING chip across its crown — a HUD may cross anything in
-   the world, but a label sitting on the one object it is not
-   naming just reads as that object's label — and the far gate
-   crowded the chart and the frame edge at once. The course now
-   descends the way the altimeter says she is descending: the
-   middle gate's crown (y 188 at 1280x480) clears the chip's foot
-   with air to spare, the far gate ends at x 1201 with its paper
-   inside the picture, and both keels hang over the shore villages
-   rather than open water. */
+/* The gates still to fly. The same postal gate the hero camera is
+   threading, stepping down to the right toward the shore village the
+   way the descent on the gauges says it should -- masts, red beam,
+   bunting, crown paper and the envelope banner at course distance,
+   each step giving up size and contrast to the air. They were bamboo
+   circles until v66; a valley where the near gate is carpentry and
+   the far ones are hoops would have argued with itself in one frame.
+   Stations and sizes are the v32 ones untouched, so the middle
+   gate's crown still clears the combo chip and the far gate still
+   ends inside the picture. */
 function drawCourseGates(ctx, w, h, time) {
   const stations = [
     [0.782, 0.570, 0.136, 0.94, 311],
     [0.892, 0.590, 0.096, 0.80, 337],
   ];
   ctx.save();
-  ctx.lineCap = 'round';
   // Farthest first, so the middle gate can overlap its neighbour.
   for (const [fx, fy, fry, a, seed] of [...stations].reverse()) {
-    const cx = w * fx, cy = h * fy, ry = h * fry;
     ctx.save();
     ctx.globalAlpha = a;
-    /* Moorings down to the water. A gate this size floating with no
-       lines at all is a portal again; two guy-lines to buoys below
-       say the village strung it there. */
-    ctx.strokeStyle = 'rgba(220,212,196,.30)';
-    ctx.lineWidth = 1;
-    for (const [ang, ax, ay] of [[2.45, cx - ry * 0.85, cy + ry * 1.72],
-      [0.75, cx + ry * 0.95, cy + ry * 1.66]]) {
-      const [bx, by] = ringPoint(cx, cy, ry, ry, ang, 1.02);
-      ctx.beginPath(); ctx.moveTo(ax, ay);
-      ctx.quadraticCurveTo((ax + bx) / 2, (ay + by) / 2 + ry * 0.08, bx, by);
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(255,200,130,.8)';
-      ctx.beginPath(); ctx.arc(ax, ay, Math.max(1.4, ry * 0.035), 0, TAU); ctx.fill();
-    }
-    // Warm air on the rim, a whisper of the hero gate's halo.
-    ctx.globalCompositeOperation = 'lighter';
-    for (const [lw, al] of [[13, 0.045], [6, 0.07]]) {
-      ctx.strokeStyle = `rgba(255,186,100,${al})`;
-      ctx.lineWidth = lw * (ry / (h * 0.14));
-      ctx.beginPath();
-      for (let j = 0; j <= 44; j++) {
-        const [x, y] = ringPoint(cx, cy, ry, ry, j / 44 * TAU);
-        if (j) ctx.lineTo(x, y); else ctx.moveTo(x, y);
-      }
-      ctx.closePath(); ctx.stroke();
-    }
-    ctx.globalCompositeOperation = 'source-over';
-    /* Bamboo span by span, weight riding on k: fat on the near arc,
-       hairline on the far one, the same depth argument the hero
-       gate makes at full size. */
-    for (const [f, lw, col] of [[0.972, 2.0, 'rgba(92,72,58,.9)'],
-      [1.028, 2.5, 'rgba(122,94,66,.95)']]) {
-      const n = 40;
-      ctx.strokeStyle = col;
-      for (let j = 0; j < n; j++) {
-        const p0 = ringProject(cx, cy, ry, ry, j / n * TAU, f);
-        const p1 = ringProject(cx, cy, ry, ry, (j + 1.15) / n * TAU, f);
-        ctx.lineWidth = Math.max(0.6, lw * (p0[2] + p1[2]) / 2 * (ry / (h * 0.14)));
-        ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.stroke();
-      }
-    }
-    const n = 18;
-    const order = Array.from({ length: n }, (_, i) => i)
-      .sort((p0, q) => ringProject(cx, cy, ry, ry, q / n * TAU)[3]
-        - ringProject(cx, cy, ry, ry, p0 / n * TAU)[3]);
-    for (const i of order) {
-      const ang = i / n * TAU + (hash2(i, seed, 3) - 0.5) * 0.16;
-      const [ax, ay, k] = ringProject(cx, cy, ry, ry, ang);
-      const ls = Math.max(2.2, ry * 0.096 * (0.74 + hash2(i, seed, 5) * 0.46) * k);
-      const drop = ry * (0.02 + hash2(i, seed, 7) * 0.07) * k
-        * (1 - 0.38 * Math.max(0, Math.sin(ang))) + ls * 1.05;
-      const sway = Math.sin(time * 1.2 + i * 1.7 + seed) * 1.6 * k;
-      ctx.strokeStyle = 'rgba(46,36,34,.85)';
-      ctx.lineWidth = Math.max(0.7, k);
-      ctx.beginPath(); ctx.moveTo(ax, ay);
-      ctx.lineTo(ax + sway, ay + drop - ls * 1.05); ctx.stroke();
-      drawPaperLantern(ctx, ax + sway, ay + drop, ls, time, {
-        seed: seed + i * 3,
-        tilt: (hash2(i, seed, 9) - 0.5) * 0.4,
-        bright: clamp((0.62 + Math.pow(hash2(i, seed, 11), 1.5) * 0.55)
-          * (0.84 + 0.16 * k), 0.4, 1.02),
-        wr: 0.64 + hash2(i, seed, 13) * 0.28,
-        ribs: 2,
-        paper: hash2(i, seed, 17) < 0.5 ? i % 2 : 2 + (hash2(i, seed, 19) * 5 | 0),
-        glowScale: 0.55,
-      });
-    }
+    drawPostalGate(ctx, w * fx, h * fy, h * fry, time, 'all', seed);
     ctx.restore();
   }
   ctx.restore();
 }
 
 
-/* The dawn gate (v31), for world.js to paint in two halves around
-   the aeroplane. Northlight's ring used to be a screen ellipse ruled
-   in world.js — rx 0.83 of ry, near arc defined as the bottom of the
-   picture — so the fjord had the same hamster wheel the ring scene
-   just lost, only with snow on it. It is the hero gate's own geometry
-   now: one circle, the same heading, split on depth, with the near
-   arc crossing in front of the cabin, wing root and floats while the
-   far arc stays behind the tail. The centre sits on the fuselage
-   (the courier crosses the gate; the gate does not contain her), her
-   nose and near wingtip are already out to the east, and the peaks
-   show through the opening because nothing dark is painted in it.
-   Embers off the rim she brushed drift back west in the back layer,
-   which is the one flourish the old local version had worth keeping.
+/* The dawn gate, for world.js to paint in two halves around the
+   aeroplane. Northlight's was the last bamboo circle standing
+   (v67): the hero camera got the built postal gate in v66 and the
+   cruise camera had it all along, so a fjord where the same route
+   object was still a hoop argued with every other frame in the
+   game. It is drawPostalGate now, at a station solved for this
+   picture rather than borrowed -- a step west and a touch smaller
+   than the ring's, because a gate spends its width on two masts
+   instead of a curve, and the courier's nose and near wingtip
+   have to be already out to the east with the sunrise and the
+   open channel still owning the middle of the frame. The near
+   strand crosses in front of the wing the way the hero gate's
+   does; the far mast stands in the ice, the keeper's hut takes
+   the near reef, and the peaks show through an opening that is
+   open at the bottom, which no circle ever allowed.
+   Embers off the paper she brushed still drift back west in the
+   back layer, the one flourish the hoop had worth keeping, but
+   they leave from the gate's own lamps now instead of from
+   angles on a rim that isn't there. The mooring lines went with
+   the hoop: the gate brings its own guy ropes, a buoy and an
+   anchor block.
    Call with front=false before the aeroplane, front=true after. */
 export function drawDawnGate(ctx, w, h, time, front) {
-  /* V32 nudges it west and up a step, no more: the shared camera
-     got a third wider, and at the old station the near arc would
-     have chased the near wingtip east and shrunk the very exit
-     that made this frame the honest one. Same picture, same
-     clearance, fatter mouth. */
-  const cx = w * 0.274, cy = h * 0.462, ry = h * 0.266;
-  ctx.save();
-  ctx.lineCap = 'round';
+  const cx = w * 0.262, cy = h * 0.462, ry = h * 0.254;
   if (!front) {
-    // Warm air on the rim only, following the projected bamboo.
+    drawPostalGate(ctx, cx, cy, ry, time, 'back', 137);
+    /* Embers shaken off the crown and the far strand as she went
+       through, drifting back the way she came. Stations are
+       drawPostalGate's own, in its units: the low rope's six
+       lamps and the far strand's four. */
+    ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const breathe = 0.92 + 0.08 * Math.sin(time * 1.7);
-    for (const [lw, a] of [[22, 0.045], [11, 0.07], [5, 0.09]]) {
-      ctx.strokeStyle = `rgba(255,196,110,${a * breathe})`;
-      ctx.lineWidth = lw;
-      ctx.beginPath();
-      for (let j = 0; j <= 48; j++) {
-        const [x, y] = ringPoint(cx, cy + ry * 0.04, ry, ry, j / 48 * TAU);
-        if (j) ctx.lineTo(x, y); else ctx.moveTo(x, y);
-      }
-      ctx.closePath(); ctx.stroke();
-    }
-    // Embers shaken off the paper, drifting back the way she came.
+    const lamps = [
+      ...[0.070, 0.175, 0.275, 0.725, 0.825, 0.930].map((t) => [
+        -1.07 + 2.26 * t,
+        -1.10 - 0.08 * t + 0.36 * t * (1 - t) + 0.16,
+      ]),
+      ...[0, 1, 2, 3].map((i) => [-0.92, -0.88 + i * 0.387]),
+    ];
     const s = h / 480;
-    for (let i = 0; i < 42; i++) {
-      const a = hash2(i, 331, 3) * TAU;
-      const drift = (hash2(331, i, 8) ** 1.6) * 90 * s;
-      const [ex, ey, k] = ringProject(cx, cy, ry, ry, a);
-      const x = ex - drift;
-      const y = ey + (hash2(i, 5, 331) - 0.35) * 26 * s
-        + Math.sin(time * 1.8 + i * 2.3) * 3 * s;
+    for (let i = 0; i < 40; i++) {
+      const lamp = lamps[Math.floor(hash2(i, 331, 3) * lamps.length) % lamps.length];
+      const drift = (hash2(331, i, 8) ** 1.6) * 95 * s;
+      const x = cx + lamp[0] * ry - drift
+        + (hash2(i, 337, 3) - 0.5) * 18 * s;
+      const y = cy + lamp[1] * ry + (hash2(i, 5, 331) - 0.30) * 30 * s
+        + drift * 0.16 + Math.sin(time * 1.8 + i * 2.3) * 3 * s;
       const tw = 0.35 + 0.65 * Math.abs(Math.sin(time * 2.6 + i * 2.9));
-      ctx.fillStyle = `rgba(255,${196 + Math.round(hash2(i, 7, 331) * 40)},130,${0.75 * tw * (1 - drift / (110 * s)) * (0.7 + 0.3 * k)})`;
+      ctx.fillStyle = `rgba(255,${196 + Math.round(hash2(i, 7, 331) * 40)},130,${0.8 * tw * (1 - drift / (118 * s))})`;
       ctx.beginPath();
-      ctx.arc(x, y, (1.1 + hash2(i, 2, 331) * 2.2) * s * k, 0, TAU);
+      ctx.arc(x, y, (1.1 + hash2(i, 2, 331) * 2.2) * s, 0, TAU);
       ctx.fill();
     }
-    ctx.globalCompositeOperation = 'source-over';
-    /* Moorings to the ice either side, tied to actual points of the
-       projected frame. The old hoop floated over the fjord by
-       magic; a gate the village strung should show its lines. */
-    ctx.strokeStyle = 'rgba(226,232,240,.34)';
-    ctx.lineWidth = 1.1;
-    for (const [ax, ay, a] of [
-      [w * 0.145, h * 0.80, 2.55], [w * 0.145, h * 0.80, 3.55],
-      [w * 0.455, h * 0.83, 0.65], [w * 0.455, h * 0.83, -0.45],
-    ]) {
-      const [bx, by] = ringPoint(cx, cy, ry, ry, a, 1.03);
-      ctx.beginPath(); ctx.moveTo(ax, ay);
-      ctx.quadraticCurveTo((ax + bx) / 2, (ay + by) / 2 + h * 0.025, bx, by);
-      ctx.stroke();
-    }
+    ctx.restore();
+  } else {
+    drawPostalGate(ctx, cx, cy, ry, time, 'front', 137);
   }
-  drawRingArc(ctx, cx, cy, ry, ry, time, front, 137);
-  ctx.restore();
 }
 
 function drawLanternRing(ctx, cx, cy, ry, time, w) {
-  /* The golden ring as a destination, not a hoop: a deep mouth with the
-     course receding through it and all the light spent on the paper
-     lanterns themselves, lashed to a double bamboo frame. Since v29
-     the frame is a true circle seen from the aeroplane's own camera
-     (RING_CAM above), so it stands taller than it is wide and leans
-     the way the flight is going. */
-  const rx = w ? w * 0.155 : ry * 1.5;
-  ctx.save();
-  /* Tone hierarchy, because the old version had none: three additive
-     centre glows, god-rays from the same point, teal orbs and thirty
-     lantern haloes all summed to one white mass that swallowed the
-     aircraft. Now the LIGHT LIVES ON THE RIM and the mouth stays deep
-     twilight, so the cream fuselage and red stripes read as the brightest
-     solid in the frame and every lantern keeps its own edge. */
-  // --- the mouth: deep air inside the ring -------------------------------
-  /* Clipped to the projected circle itself, with the dark pool leaning
-     toward the far arc where the camera looks through the most shaded
-     air. The old elliptical clip would have left dark corners outside
-     a gate that no longer has those corners. */
-  ctx.save();
-  ctx.beginPath();
-  for (let j = 0; j <= 56; j++) {
-    const [x, y] = ringPoint(cx, cy, rx, ry, j / 56 * TAU, 1.005);
-    if (j) ctx.lineTo(x, y); else ctx.moveTo(x, y);
-  }
-  ctx.closePath(); ctx.clip();
-  const mouthR = ry * 1.42;
-  const mouth = ctx.createRadialGradient(
-    cx - ry * 0.10, cy + ry * 0.08, 0, cx - ry * 0.10, cy + ry * 0.08, mouthR);
-  mouth.addColorStop(0, 'rgba(8,16,44,.30)');
-  mouth.addColorStop(0.58, 'rgba(10,22,56,.24)');
-  mouth.addColorStop(0.84, 'rgba(16,36,70,.12)');
-  mouth.addColorStop(0.96, 'rgba(24,56,82,.14)');
-  mouth.addColorStop(1, 'rgba(28,66,88,0)');
-  ctx.fillStyle = mouth;
-  ctx.fillRect(cx - mouthR, cy - mouthR, mouthR * 2, mouthR * 2);
-  ctx.restore();
-  /* No gates nested in the mouth any more (v31). Dots of lanterns
-     receding inside the opening only made sense for a hoop facing
-     the camera; an edge-on gate has its successors out in the open,
-     down the heading to the right, and drawCourseGates stands them
-     there at full size. What shows through this opening is the
-     valley itself. */
-  ctx.save();
-  ctx.lineCap = 'round';
-  /* Dust hugs the rim, where the lanterns actually light the air.
-     It used to spiral through the whole mouth, which put bright
-     specks across the one area that has to stay clean. */
-  for (let i = 0; i < 12; i++) {
-    const t = (hash2(i, 51, 3) + time * 0.035) % 1;
-    const a = hash2(i, 51, 5) * TAU + t * 1.1;
-    const [x, y] = ringPoint(cx, cy, rx, ry, a, 0.86 + t * 0.10);
-    const tw = 0.5 + 0.5 * Math.sin(time * 4 + i * 2.7);
-    ctx.fillStyle = `rgba(255,224,170,${0.10 + tw * 0.20})`;
-    const s = 1 + t * 1.4;
-    ctx.fillRect(x - s / 2, y - s / 2, s, s);
-  }
-  ctx.restore();
-  /* --- rim glow: an annulus, not a bloom --------------------------------
-     Stroked ellipses of decreasing width keep the halo hugging the
-     lantern string. Nothing is added at the centre, so the falloff has
-     visible layers — wide warm air, then the string's own glow, then the
-     paper itself. */
-  /* The halo follows the sagging bamboo rather than a true ellipse — a
-     perfect glowing oval behind a hand-built frame would give the game
-     away — and it stays dim, because the lanterns themselves are now
-     varied enough to carry the brightness. The old teal inner hoop, its
-     chasing beads and the sunburst rays are gone entirely. */
-  ctx.globalCompositeOperation = 'lighter';
-  const breathe = 0.92 + 0.08 * Math.sin(time * 1.7);
-  for (const [lw, a] of [[20, 0.035], [10, 0.055], [5, 0.08]]) {
-    ctx.strokeStyle = `rgba(255,186,100,${a * breathe})`;
-    ctx.lineWidth = lw;
-    ctx.beginPath();
-    for (let k = 0; k <= 48; k++) {
-      const [x, y] = ringPoint(cx, cy + ry * 0.05, rx, ry, k / 48 * TAU);
-      if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y);
-    }
-    ctx.closePath(); ctx.stroke();
-  }
-  ctx.globalCompositeOperation = 'source-over';
-  /* The far arc only. The near arc — down the right side and over the
-     top, from this camera — is drawLanternRingFront(), which world.js
-     paints after the aircraft so that side of the gate passes in front
-     of the wing while the far side stays behind her. */
-  drawRingArc(ctx, cx, cy, rx, ry, time, false);
-  ctx.restore();
+  void w;
+  /* The far side of the postal gate (v66, drawPostalGate above): the
+     deep opening, the far mast in the channel, the red beam, the
+     bunting, the six crown lanterns and the envelope banner. The
+     near mast and its strand are drawLanternRingFront(), which
+     world.js paints after the aircraft so that side of the gate
+     passes in front of the wing while this side stays behind her.
+     The station is RING_STAGE exactly as the bamboo circle had it,
+     so the pass, the score and the burst keep their geometry; only
+     the object being threaded finally matches the one the cruise
+     camera prices. */
+  drawPostalGate(ctx, cx, cy, ry, time, 'back');
 }
 
 function drawRingApproachDots(ctx, x0, y0, x1, y1, time) {

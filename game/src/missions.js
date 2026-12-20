@@ -16,6 +16,145 @@
  * its own arithmetic without lying. */
 import { clamp, formatTime } from './palette.js';
 
+/* The systems first, the tables they read further down: this file
+ * is ordered so its opening declarations are the work it does. */
+
+export function deliverParcel(mission, result = {}) {
+  if (allDelivered(mission)) return null;
+  const stop = mission.route.deliveries[mission.deliveries];
+  const missM = result.missM ?? 0;
+  const attemptsHere = result.attemptsHere ?? 1;
+  const accuracy = clamp(1 - missM / DELIVERY_RADIUS_M, 0, 1);
+  bumpCombo(mission);
+  const retryFactor = Math.max(0.55, 1 - (attemptsHere - 1) * 0.18);
+  const base = 350 + 650 * Math.pow(accuracy, 1.25) * retryFactor;
+  const grade = deliveryGrade(missM);
+  const points = addScore(
+    mission, base * comboMultiplier(mission),
+    `${grade}  ·  ${stop[0].toUpperCase()}${comboTag(mission)}`, 'mail',
+  );
+  const entry = {
+    name: stop[0], missM: Math.round(missM), accuracy, grade,
+    points, attempts: attemptsHere, at: mission.elapsed,
+  };
+  mission.deliveryLog[mission.deliveries] = entry;
+  mission.deliveries++;
+  return entry;
+}
+
+export function passRing(mission, quality = 1, ringIndex = mission.ringCount) {
+  const q = clamp(quality, 0, 1);
+  mission.ringCount++;
+  bumpCombo(mission);
+  /* v67: the sky holds a built gate in every camera now, so the
+     log names the gate and keeps the verdict as its detail --
+     "GOLDEN RING" over two masts and a red beam was the last
+     place the words disagreed with the painting. */
+  const word = `LANTERN GATE  ·  ${q > 0.82 ? 'PERFECT' : q > 0.5 ? 'CLEAN' : 'CLIPPED'}`;
+  const points = addScore(
+    mission, (220 + 520 * q) * comboMultiplier(mission),
+    `${word}${comboTag(mission)}`, 'rings',
+  );
+  mission.ringLog.push({ ring: ringIndex, quality: q, points, at: mission.elapsed });
+  return points;
+}
+
+/* The landing arrives already graded by physics.gradeLanding(); this
+ * file only decides what the grade is worth and writes it in the log. */
+export function scoreLanding(mission, graded) {
+  const g = typeof graded === 'number'
+    ? { quality: clamp(graded, 0, 1), grade: graded > 0.8 ? 'A' : 'B', label: 'SAFE LANDING' }
+    : graded;
+  mission.landings++;
+  const points = addScore(mission, landingPoints(g.quality), `${g.label}  ·  GRADE ${g.grade}`, 'landing');
+  mission.landing = { ...g, points, at: mission.elapsed };
+  return points;
+}
+
+/* Three stars, three different virtues, because a single score
+ * threshold would let a fast sloppy run buy all of them: finish the
+ * route, beat the par the briefing printed, and fly it cleanly —
+ * accurate crates, an aeroplane that doesn't need the workshop, and a
+ * landing worth signing. finishMission needs the aeroplane for that
+ * last judgement, and for the fuel-reserve money. */
+export function finishMission(mission, plane = null) {
+  if (mission.complete) return mission;
+  mission.complete = true;
+  const pace = mission.route.par - mission.elapsed;
+  if (pace > 0) addScore(mission, pace * TIME_POINTS_PER_SEC, '', 'time');
+  const fuel = plane ? clamp(plane.fuel, 0, 1) : 0.3;
+  const damage = plane ? clamp(plane.damage, 0, 1) : 0;
+  /* Reserve fuel pays a little and an undamaged airframe pays a little
+   * more; neither pays enough to make dawdling a strategy, and the
+   * autopilot quietly taxes both, because the courier is you. */
+  const handsOn = clamp(1 - mission.autopilotSeconds / Math.max(60, mission.elapsed) * 0.6, 0.4, 1);
+  addScore(mission, (fuel * RESERVE_FUEL_POINTS + (1 - damage) * 260) * handsOn, '', 'style');
+  settleLoadChoice(mission, handsOn);
+
+  const clean = averageAccuracy(mission) >= 0.58
+    && damage <= 0.3
+    && ['S', 'A', 'B'].includes(mission.landing?.grade || '');
+  mission.starReasons = [
+    { label: 'Every lantern delivered', earned: allDelivered(mission) && mission.landings > 0 },
+    { label: `Home by ${formatTime(mission.route.par)}`, earned: pace >= 0 },
+    { label: 'Clean flying, signed landing', earned: clean },
+  ];
+  mission.stars = mission.starReasons.filter((s) => s.earned).length;
+  mission.toast = `ROUTE COMPLETE  ${formatTime(mission.elapsed)}`;
+  mission.toastTimer = 5;
+  return mission;
+}
+
+export function loadProgress() {
+  const store = storage();
+  if (!store) return sanitize(memoryLog);
+  try {
+    return sanitize(JSON.parse(store.getItem(LOG_KEY) || 'null'));
+  } catch {
+    return blankLog();
+  }
+}
+
+/* Only a finished route unlocks the next one, and only a finished
+ * route can set a time — a huge score ditched in the sea is still a
+ * ditching. The score best is more forgiving, because chasing it is
+ * the reason to refly a route you've already signed. */
+export function saveResult(mission) {
+  const log = loadProgress();
+  const r = routeRecord(log, mission);
+  /* Stamped before the record moves, because afterwards the log can
+   * no longer say what this run was chasing. The settlement card
+   * and the ledger both price the gap off this; a run that never
+   * saved -- a staged frame, a debug rollout -- never gets one, so
+   * neither can invent a best to compare against. */
+  mission.previousBest = r.bestScore;
+  mission.newBest = mission.score > r.bestScore;
+  r.bestScore = Math.max(r.bestScore, mission.score);
+  log.best[mission.index] = r.bestScore;
+  r.bestAccuracy = Math.max(r.bestAccuracy, averageAccuracy(mission));
+  log.totals.deliveries += mission.deliveries;
+  log.totals.rings += mission.ringCount;
+  log.totals.recoveries += mission.recoveries;
+  if (mission.complete) {
+    r.completions++;
+    log.totals.completions++;
+    r.stars = Math.max(r.stars, mission.stars);
+    r.bestTime = r.bestTime === null ? mission.elapsed : Math.min(r.bestTime, mission.elapsed);
+    const grade = mission.landing?.grade;
+    if (grade && (GRADE_RANK[grade] || 0) > (GRADE_RANK[r.bestLanding] || 0)) {
+      r.bestLanding = grade;
+    }
+    const next = Math.min(ROUTES.length - 1, mission.index + 1);
+    if (next > log.unlocked) {
+      log.unlocked = next;
+      mission.unlockedRoute = ROUTES[next].name;
+    }
+  }
+  writeProgress(log);
+  return log;
+}
+
+
 /* Chart coordinates run 0..1 with north at the top, exactly as the HUD
  * chart draws them. physics.js owns the metre scale; this file only
  * promises that home, stops, rings and the runway live in one place. */
@@ -298,28 +437,6 @@ export function deliveryGrade(missM) {
   return 'MISSED';
 }
 
-export function deliverParcel(mission, result = {}) {
-  if (allDelivered(mission)) return null;
-  const stop = mission.route.deliveries[mission.deliveries];
-  const missM = result.missM ?? 0;
-  const attemptsHere = result.attemptsHere ?? 1;
-  const accuracy = clamp(1 - missM / DELIVERY_RADIUS_M, 0, 1);
-  bumpCombo(mission);
-  const retryFactor = Math.max(0.55, 1 - (attemptsHere - 1) * 0.18);
-  const base = 350 + 650 * Math.pow(accuracy, 1.25) * retryFactor;
-  const grade = deliveryGrade(missM);
-  const points = addScore(
-    mission, base * comboMultiplier(mission),
-    `${grade}  ·  ${stop[0].toUpperCase()}${comboTag(mission)}`, 'mail',
-  );
-  const entry = {
-    name: stop[0], missM: Math.round(missM), accuracy, grade,
-    points, attempts: attemptsHere, at: mission.elapsed,
-  };
-  mission.deliveryLog[mission.deliveries] = entry;
-  mission.deliveries++;
-  return entry;
-}
 
 /* A missed crate isn't the end of the stop — the winch carries spares
  * and physics re-arms one after a go-around — but the chain and the
@@ -349,30 +466,6 @@ export function recordMiss(mission, missM) {
   return mission.misses;
 }
 
-export function passRing(mission, quality = 1, ringIndex = mission.ringCount) {
-  const q = clamp(quality, 0, 1);
-  mission.ringCount++;
-  bumpCombo(mission);
-  const word = q > 0.82 ? 'PERFECT RING' : q > 0.5 ? 'GOLDEN RING' : 'CLIPPED THE RING';
-  const points = addScore(
-    mission, (220 + 520 * q) * comboMultiplier(mission),
-    `${word}${comboTag(mission)}`, 'rings',
-  );
-  mission.ringLog.push({ ring: ringIndex, quality: q, points, at: mission.elapsed });
-  return points;
-}
-
-/* The landing arrives already graded by physics.gradeLanding(); this
- * file only decides what the grade is worth and writes it in the log. */
-export function scoreLanding(mission, graded) {
-  const g = typeof graded === 'number'
-    ? { quality: clamp(graded, 0, 1), grade: graded > 0.8 ? 'A' : 'B', label: 'SAFE LANDING' }
-    : graded;
-  mission.landings++;
-  const points = addScore(mission, landingPoints(g.quality), `${g.label}  ·  GRADE ${g.grade}`, 'landing');
-  mission.landing = { ...g, points, at: mission.elapsed };
-  return points;
-}
 
 /* ------------------------------------------------------------------ */
 /* Finishing, failing, and what the stars are for                      */
@@ -437,39 +530,6 @@ export function settleLoadChoice(mission, handsOn = 1) {
   return settled;
 }
 
-/* Three stars, three different virtues, because a single score
- * threshold would let a fast sloppy run buy all of them: finish the
- * route, beat the par the briefing printed, and fly it cleanly —
- * accurate crates, an aeroplane that doesn't need the workshop, and a
- * landing worth signing. finishMission needs the aeroplane for that
- * last judgement, and for the fuel-reserve money. */
-export function finishMission(mission, plane = null) {
-  if (mission.complete) return mission;
-  mission.complete = true;
-  const pace = mission.route.par - mission.elapsed;
-  if (pace > 0) addScore(mission, pace * TIME_POINTS_PER_SEC, '', 'time');
-  const fuel = plane ? clamp(plane.fuel, 0, 1) : 0.3;
-  const damage = plane ? clamp(plane.damage, 0, 1) : 0;
-  /* Reserve fuel pays a little and an undamaged airframe pays a little
-   * more; neither pays enough to make dawdling a strategy, and the
-   * autopilot quietly taxes both, because the courier is you. */
-  const handsOn = clamp(1 - mission.autopilotSeconds / Math.max(60, mission.elapsed) * 0.6, 0.4, 1);
-  addScore(mission, (fuel * RESERVE_FUEL_POINTS + (1 - damage) * 260) * handsOn, '', 'style');
-  settleLoadChoice(mission, handsOn);
-
-  const clean = averageAccuracy(mission) >= 0.58
-    && damage <= 0.3
-    && ['S', 'A', 'B'].includes(mission.landing?.grade || '');
-  mission.starReasons = [
-    { label: 'Every lantern delivered', earned: allDelivered(mission) && mission.landings > 0 },
-    { label: `Home by ${formatTime(mission.route.par)}`, earned: pace >= 0 },
-    { label: 'Clean flying, signed landing', earned: clean },
-  ];
-  mission.stars = mission.starReasons.filter((s) => s.earned).length;
-  mission.toast = `ROUTE COMPLETE  ${formatTime(mission.elapsed)}`;
-  mission.toastTimer = 5;
-  return mission;
-}
 
 const FAILURES = {
   water: ['DITCHED IN THE SEA', true],
@@ -573,15 +633,6 @@ function sanitize(raw) {
   return log;
 }
 
-export function loadProgress() {
-  const store = storage();
-  if (!store) return sanitize(memoryLog);
-  try {
-    return sanitize(JSON.parse(store.getItem(LOG_KEY) || 'null'));
-  } catch {
-    return blankLog();
-  }
-}
 
 function writeProgress(log) {
   memoryLog = log;
@@ -615,38 +666,6 @@ export function recordAttempt(mission) {
 
 const GRADE_RANK = { S: 5, A: 4, B: 3, C: 2, D: 1 };
 
-/* Only a finished route unlocks the next one, and only a finished
- * route can set a time — a huge score ditched in the sea is still a
- * ditching. The score best is more forgiving, because chasing it is
- * the reason to refly a route you've already signed. */
-export function saveResult(mission) {
-  const log = loadProgress();
-  const r = routeRecord(log, mission);
-  mission.newBest = mission.score > r.bestScore;
-  r.bestScore = Math.max(r.bestScore, mission.score);
-  log.best[mission.index] = r.bestScore;
-  r.bestAccuracy = Math.max(r.bestAccuracy, averageAccuracy(mission));
-  log.totals.deliveries += mission.deliveries;
-  log.totals.rings += mission.ringCount;
-  log.totals.recoveries += mission.recoveries;
-  if (mission.complete) {
-    r.completions++;
-    log.totals.completions++;
-    r.stars = Math.max(r.stars, mission.stars);
-    r.bestTime = r.bestTime === null ? mission.elapsed : Math.min(r.bestTime, mission.elapsed);
-    const grade = mission.landing?.grade;
-    if (grade && (GRADE_RANK[grade] || 0) > (GRADE_RANK[r.bestLanding] || 0)) {
-      r.bestLanding = grade;
-    }
-    const next = Math.min(ROUTES.length - 1, mission.index + 1);
-    if (next > log.unlocked) {
-      log.unlocked = next;
-      mission.unlockedRoute = ROUTES[next].name;
-    }
-  }
-  writeProgress(log);
-  return log;
-}
 
 export function saveSettings(settings) {
   const log = loadProgress();

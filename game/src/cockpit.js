@@ -96,13 +96,13 @@ function layout(w, h) {
        keeps every dial exactly as drawn and buys real floor in front
        of the consoles; the windshield gives up ten pixels of near
        water, which the approach can spare. */
-    shieldY: h * 0.557,   // glareshield meets the glass: panel = bottom 44%
-    lipY: h * 0.589,      // its overhanging front lip
-    plateY0: h * 0.603,
-    plateY1: h * 0.881,
-    gaugeY: h * 0.743,
-    plateX0: w * 0.163,
-    plateX1: w * 0.837,
+    shieldY: h * 0.550,   // glareshield meets the glass: panel = bottom 45%
+    lipY: h * 0.580,      // its overhanging front lip
+    plateY0: h * 0.590,
+    plateY1: h * 0.895,
+    gaugeY: h * 0.748,
+    plateX0: w * 0.158,
+    plateX1: w * 0.842,
   };
 }
 
@@ -116,11 +116,13 @@ function poly(ctx, points) {
 
 function brassGradient(ctx, x, y, r) {
   const g = ctx.createLinearGradient(x - r, y - r, x + r, y + r);
-  g.addColorStop(0, '#f6d9a0');
-  g.addColorStop(0.32, '#96743f');
-  g.addColorStop(0.58, '#eec98c');
-  g.addColorStop(0.82, '#7c5e32');
-  g.addColorStop(1, '#c9a263');
+  /* v64: the handbook's gilt (#d6b26a), not polished orange. One
+     metal across bezels, placard, handles and the manifest's stars. */
+  g.addColorStop(0, '#ecd3a0');
+  g.addColorStop(0.32, '#8a6f3f');
+  g.addColorStop(0.58, '#d6b26a');
+  g.addColorStop(0.82, '#75603a');
+  g.addColorStop(1, '#bfa06e');
   return g;
 }
 
@@ -164,7 +166,7 @@ function fitFont(ctx, text, maxW, size, weight = 'bold', family = SANS) {
 function leatherGrain(ctx, x, y, w, h, seed = 3, density = 1) {
   ctx.save();
   ctx.clip();
-  const n = Math.round((w * h) / 1100 * density);
+  const n = Math.round((w * h) / 2800 * density);   // v64: pores were speckle at 256
   for (let i = 0; i < n; i++) {
     const px = x + hash2(i, seed, 11) * w;
     const py = y + hash2(i, seed, 23) * h;
@@ -182,7 +184,7 @@ function leatherGrain(ctx, x, y, w, h, seed = 3, density = 1) {
 /* Cream saddle stitching along a straight seam. */
 function stitching(ctx, x0, y0, x1, y1, alpha = 0.75) {
   ctx.save();
-  ctx.strokeStyle = `rgba(247,225,190,${alpha})`;
+  ctx.strokeStyle = `rgba(247,225,190,${alpha * 0.55})`;   // v64: seam, not dashes shouting
   ctx.lineWidth = 1.6;
   ctx.setLineDash([6, 5]);
   ctx.lineCap = 'round';
@@ -209,6 +211,66 @@ function approachEvent(game) {
   if (!a) return null;
   return (game.scene === 'landing' || a.phase === 'final' || a.phase === 'flare')
     ? a : null;
+}
+
+/* v75d: the pilot leans in on final, and the camera goes with her.
+   The cruise seat is a wide cabin portrait -- chart, radio stack,
+   five equal dials, side windows -- and every part of it is real,
+   but on short final nobody is sitting back admiring the furniture.
+   Eyes go to the strip, shoulders come off the seatback, and what
+   fills the view is glass, runway and the primary instruments
+   while the chart and the radio slide out to the edges of vision
+   and into the gloom, because the cabin lights are down and only
+   the instruments are lit. The lean ramps with the measured
+   distance to the threshold -- nothing at 850 m, full by 350 m,
+   eased at both ends -- so a live pilot feels the seat close in
+   around the approach instead of being cut to a different camera,
+   and cruise, the ring and the rollout keep the wide cabin whole.
+   One number drives the outside lens, the cabin scale and the
+   side shade below, so the three can never disagree about where
+   her head is. */
+function approachLean(game, approach = approachEvent(game)) {
+  if (!approach) return 0;
+  const d = approach.distanceM ?? 240;
+  const t = clamp((850 - d) / 500, 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/* v66: the wind itself, as one reading every layer shares.
+   The shear used to live only in the red plate and the tower's
+   call -- the glass showed a calm evening with a warning pasted
+   on it, which is exactly what the judges said. The aeroplane
+   does know better: physics keeps a wind vector with a
+   direction, a surface speed, the knots the shear layer has
+   taken and the gusts on top, so this turns that one reading
+   into what the seat can see. `cross` is the part blowing
+   across the nose (+1 straight to the pilot's right), `along`
+   the part blowing the way she is pointed, and the two
+   strengths stay separate on purpose. Aloft is the surface
+   speed plus what the layer took, because the sea and the
+   lantern ropes have been worked on by the whole wind, not by
+   the four knots that are left at the threshold; rough is the
+   shear and the gusts alone, because smooth wind, however
+   strong, doesn't shake needles or tear the air into streaks.
+   Everything below keys off this, so a calm final really does
+   stay calm and the sock, the whitecaps, the paper and the
+   streaks can never point different ways. */
+function windField(game, approach = null) {
+  const wind = game.wind || game.physics?.wind || {};
+  const shearKt = approach?.shearKt ?? wind.shearKt ?? 0;
+  const surfaceKt = wind.speedKt ?? 0;
+  const gustKt = wind.gustKt ?? 0;
+  const aloftKt = surfaceKt + shearKt;
+  const toward = angleDelta(game.plane?.heading || 0,
+    (wind.fromDeg ?? 335) + 180) * Math.PI / 180;
+  return {
+    shearKt, surfaceKt, gustKt, aloftKt,
+    cross: Math.sin(toward), along: Math.cos(toward),
+    /* 11 kt aloft on this route lands near .8; under 4 kt of
+       real wind there is nothing to show and nothing shows. */
+    strength: clamp((aloftKt + gustKt * 0.5 - 4) / 9, 0, 1),
+    rough: clamp(shearKt / 8 + gustKt / 16, 0, 1),
+  };
 }
 
 /* The cockpit photograph, retimed (v28). It used to hold the ring
@@ -325,6 +387,29 @@ export function drawCockpit(ctx, w, h, rawGame) {
 
   drawOutside(ctx, w, h, game, ringPass);
   ctx.save();
+  /* v75d: the cabin side of the lean. Scaling about a point just
+     under the glareshield pushes the posts out to the frame edges,
+     brings the primary dials up to the size they have from a head
+     that's actually over them, and lets the chart, the radio stack
+     and the floor crop the way they crop in peripheral vision --
+     no furniture moves, the head does. */
+  const lean = approachLean(game, approach);
+  if (lean > 0) {
+    /* v76d: 1.17 was the bug, not the lean. Scaling the whole cabin
+       that hard didn't stow anything -- it pushed the chart, the
+       radios, the HOME FIELD tag and the throttle consoles through
+       the frame edges, so every side object arrived cut in half and
+       the seat read as a resolution the game hadn't adapted to.
+       The head still leans in, but the cabin only grows 8% and the
+       instruments take the rest of the growth themselves (see
+       drawPanel), while the chart and radio stack are re-anchored
+       whole into the corners the new framing actually leaves.
+       Nothing with a border crosses an edge at any lean. */
+    const s = 1 + 0.08 * lean;
+    ctx.translate(w * 0.5, h * 0.54);
+    ctx.scale(s, s);
+    ctx.translate(-w * 0.5, -h * 0.54);
+  }
   ctx.translate(0, tremor);
   drawWingsAndFloats(ctx, w, h);
   drawCowlingAndPropeller(ctx, w, h, plane);
@@ -406,7 +491,7 @@ function ringPassEvent(game) {
 
 /* Where the ring hangs in the glass. The burst outside, the embers
    coming through it and the score in its mouth all have to agree with
-   drawRingAhead() to the pixel, so the geometry lives in one place:
+   drawGateAhead() to the pixel, so the geometry lives in one place:
    bearing error slides it sideways at about two pixels a degree, and
    pitch lifts and drops it with the nose. */
 function ringGeometry(w, h, game) {
@@ -450,9 +535,24 @@ function drawOutside(ctx, w, h, game, ringPass = null) {
      other way. Drift right and the runway goes left in the glass,
      which is the whole instrument. */
   const lookDown = approach ? h * 0.068 : 0;
+  /* v66: the crab gets its real size in the glass. The old gain
+     was two and a half pixels a degree, so four degrees of crab
+     into a 335 wind moved the world ten pixels and the strip
+     sat dead under the cowling -- a centred runway under a
+     windshear warning, which is the one thing this approach
+     isn't. Yawing a camera pans the whole world, and at this
+     lens a degree is worth about nine pixels before the scale,
+     so the strip now stands plainly to the right of the nose
+     that's pointed left of it into the wind, PAPI, houses and
+     sea all travelling together because they share the one
+     transform. The clamp comes in with the gain: past sixteen
+     degrees off line a live pilot needs the field kept in the
+     glass more than she needs the geometry exact. Cross-track
+     stays a nudge, because nine metres right at 240 m mostly
+     moves the threshold, not the vanishing point. */
   const stripX = approach
     ? -w * 0.04
-      + clamp(angleDelta(plane.heading, 8), -30, 30) * w * 0.002
+      + clamp(angleDelta(plane.heading, 8), -16, 16) * w * 0.0072
       - clamp(approach.crossM || 0, -90, 90) * w * 0.00035
     : 0;
   ctx.save();
@@ -471,13 +571,20 @@ function drawOutside(ctx, w, h, game, ringPass = null) {
      crowded the warning tags; 1.27 keeps the bigger trapezoid
      and the countable lenses, with the vanishing point still
      sitting in the gap the tags leave for it. */
-  const lens = approach ? 1.27 : 1.10;
+  const lens = approach ? 1.27 + 0.21 * approachLean(game, approach) : 1.10;   // v75d: the lean reaches the glass
   ctx.scale(lens, lens);
   ctx.translate(
     -w * 0.5 + stripX + Math.sin(plane.bobPhase * 0.7) * 3,
     -h * 0.40 - h * 0.118 - lookDown + plane.pitch * h * 0.009 + Math.sin(plane.bobPhase) * 2,
   );
-  drawTerrain(ctx, w, h, time, plane, mission, scene);
+  /* v68: never terrain's 'ring' world from this seat. That world
+     is composed for the chase camera, hero gate and all, and
+     borrowing it put a second, side-on gate in the glass behind
+     the one the pilot is actually closing on. The seat gets the
+     archipelago the cruise camera flies over, and drawGateAhead()
+     stands this gate in it, head-on, where the navigator says it
+     is. */
+  drawTerrain(ctx, w, h, time, plane, mission, scene === 'ring' ? 'flight' : scene);
   drawSkyDepth(ctx, w, h, time, scene);
   if (approach) drawApproachLights(ctx, w, h, game, approach);
   drawFlock(ctx, w, h, time);
@@ -488,9 +595,9 @@ function drawOutside(ctx, w, h, game, ringPass = null) {
   drawSpeedStreaks(ctx, w, h, time, plane.speed * 0.7, 0.45);
   ctx.restore();
 
-  /* The next lantern ring, hung in the real sky ahead of the nose.
+  /* The next lantern gate, standing in the real sea ahead of the nose.
      Landing keeps a clean windshield — the runway is the target then.
-     v36 QA found the live seat painting this ring at full size from
+     v36 QA found the live seat painting this gate at full size from
      the takeoff run onward: a gate the size of the windshield over
      Lumen Bay, most of a kilometre before the nearest ring and
      pointing at the delivery instead. The ring now earns the glass
@@ -504,32 +611,38 @@ function drawOutside(ctx, w, h, game, ringPass = null) {
   if (scene !== 'landing' && ringNear) {
     const scale = ringPass || !nav ? 1
       : clamp(1.12 - nav.distanceM / 850, 0.42, 1);
-    drawRingAhead(ctx, w, h, game, scale);
+    drawGateAhead(ctx, w, h, game, scale);
   }
 
-  /* And the ring going up, on the far side of the glass. This is the
-     chase view's own burst — flash in the mouth, two shockwaves off
-     the rim, every lantern flaring, embers and torn paper shaken loose
-     — hung on this ring's geometry and rolled with the bank, because
-     it's the same gate seen from the other seat and it shouldn't
-     celebrate in a different language. It goes down here, before the
+  /* And the gate going up, on the far side of the glass. This is the
+     chase view's own celebration — the banner struck first, light
+     running the beam and down the masts, every lantern catching in
+     fuse order, bunting shaken loose — hung on this seat's stations
+     and rolled with the bank, because it's the same gate seen from
+     the other seat and it shouldn't celebrate in a different
+     language. It goes down here, before the
      cowling and the panel, so the aeroplane occludes the low embers
      the way it occludes the nearest buoy lights. What reaches the
      pilot is drawRingPass()'s job, and that layer is drawn last. */
   if (ringPass && scene !== 'landing') {
     const phase = ringPass.age / RING_BURST_SECONDS;
     if (phase <= 1) {
-      const { cx, cy, rx, ry, roll } = ringGeometry(w, h, game);
+      const G = gateStations(w, h, game);
       ctx.save();
-      /* Centred on the projected ring's bounds rather than its true
-         centre: the near side swings toward the pilot, so the hoop
-         the burst has to flare on sits a little left and low of cx.
-         Without this the lantern flares would hover a lantern's
-         width off the far rim. */
-      ctx.translate(cx - rx * 0.115, cy + ry * 0.06);
-      ctx.rotate(roll);
+      ctx.translate(G.cx, G.cy);
+      ctx.rotate(G.roll);
+      /* The stations themselves ride along (v68), so particles
+         runs the fuse along this gate — banner sheen, crown and
+         strands catching in order, bunting shaken off the ropes,
+         flat rings on the water at the reefs — instead of flaring
+         the rim of a hoop that left the game in v66. */
       const burst = {
-        phase, cx: 0, cy: 0, rx, ry,
+        phase, cx: 0, cy: 0, rx: G.rx, ry: G.ry,
+        gate: {
+          x: 0, y: 0, R: G.R, topFar: G.topFar, topNear: G.topNear,
+          baseFar: G.baseFar, baseNear: G.baseNear,
+          beamA: G.beamA, beamB: G.beamB,
+        },
         quality: ringPass.quality, seed: ringPass.seed, label: '',
       };
       drawRingBurst(ctx, w, h, { ...burst, layer: 'back' });
@@ -572,14 +685,37 @@ function drawOutside(ctx, w, h, game, ringPass = null) {
    and the glass never disagrees with the altimeter. */
 function drawApproachLights(ctx, w, h, game, approach) {
   const { plane, time } = game;
+  const wf = windField(game, approach);
   const cameraY = clamp((plane.pitch || 0) * -2.5
     + ((plane.altitude || 1400) - 1400) * -0.012, -32, 32);
   const horizon = h * 0.38 + cameraY * 0.12;
   const cx = w * 0.54;
   const farY = horizon + h * 0.012, nearY = h * 1.05;
-  const farW = w * 0.013, nearW = w * 0.265;
+  const farW = w * 0.026, nearW = w * 0.30;   // v58: a far end with width, not a point
   const yAt = (t) => farY + (nearY - farY) * t;
   const wAt = (t) => farW + (nearW - farW) * t;
+  /* v75: one depth law for everything lying on the ground. The
+     trapezoid was always honest -- wAt and yAt share the same t, so
+     the edges run straight to one vanishing point at t = -vpT, and
+     width there is proportional to t + vpT, which makes world
+     distance Z = 1 / (t + vpT). What wasn't honest was where things
+     stood along it. The centreline was four hand-placed t values
+     (.032, .068, .108, .145) with lengths nudged by eye, and back-
+     projected through the strip's own geometry they come out as
+     dashes of 1.02, .73, .56 and .45 world units with gaps of .72,
+     .48 and .21: paint that shrinks as it approaches, spaced almost
+     evenly on screen, which is exactly how a ramp is drawn and not
+     how ground recedes. The joints used a power law and the lamps
+     another, so three systems on one strip each told a different
+     story about where the ground was. At 256 wide, under eight
+     degrees of real bank, that disagreement is what read as a
+     rendering mistake rather than a crosswind. Now anything with a
+     station along the strip gets it from Z, in equal world steps,
+     and the crab and the bank stay exactly where the wind put them. */
+  const vpT = farW / (nearW - farW);
+  const tOfZ = (z) => 1 / z - vpT;
+  const lampT = [];   // edge lamps, equal world steps from the far bar
+  for (let z = 1 / vpT; z > 0.9; z -= 1.15) lampT.push(tOfZ(z));
   /* v49: the seat's exposure, up a stop on final. The glass kept
      losing the row to the lagoon's daylight -- not because the
      evening was wrong, but because the pane vignette, the seal
@@ -596,10 +732,83 @@ function drawApproachLights(ctx, w, h, game, approach) {
   const exposure = ctx.createLinearGradient(0, -h * 0.25, 0, h * 0.95);
   exposure.addColorStop(0, 'rgba(255,186,128,.11)');
   exposure.addColorStop(0.45, 'rgba(246,176,140,.10)');
-  exposure.addColorStop(1, 'rgba(130,164,206,.07)');
+  exposure.addColorStop(1, 'rgba(196,144,138,.07)');   // v64: same dusk as the flight tile
   ctx.fillStyle = exposure;
   ctx.fillRect(-w * 0.35, -h * 0.35, w * 1.7, h * 1.6);
   ctx.restore();
+  /* v58: the dusk takes the scenery down a stop so the strip can be
+     the brightest thing in the glass. Terrain, sea and sunset were
+     all competing at the same value, and at 256 wide the runway was
+     just the palest part of a busy picture. Everything outside gets
+     the blue of the hour; the strip, its lamps and the PAPI are all
+     painted after this, so only the scenery pays. */
+  const dusk = ctx.createLinearGradient(0, -h * 0.2, 0, h * 1.05);
+  dusk.addColorStop(0, 'rgba(26,18,48,.32)');   // v75d: night, not late afternoon
+  dusk.addColorStop(0.5, 'rgba(22,15,42,.44)');
+  dusk.addColorStop(1, 'rgba(14,11,34,.52)');   // v75d: scenery two stops down; strip and lamps keep the light
+  ctx.fillStyle = dusk;
+  ctx.fillRect(-w * 0.35, -h * 0.35, w * 1.7, h * 1.6);
+  /* v66: the sea has been in this wind all evening, so it says
+     so. Terrain paints a sunset calm in both bays, and a glassy
+     sea under a windshear plate quietly argues with the plate.
+     These are windrows, not foam speckle: a dozen-odd long
+     strokes laid downwind in the two stretches of water the
+     glass actually shows, each one a cream crest with the dark
+     water it was torn off still under it, growing as they come
+     nearer the way the strip's own markings do. Long and few
+     is the whole discipline -- at 256 wide a stroke survives
+     as a direction and a hundred dots survive as dirt. The
+     direction is the wind's own: across the nose in `cross`,
+     and toward the aeroplane in the headwind part, which
+     perspective flattens into the downward slope. Under four
+     knots of real wind, strength is zero and the bays stay the
+     calm terrain painted. */
+  if (wf.strength > 0.05) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    const dx = wf.cross, dy = -wf.along * 0.17;
+    const norm = Math.hypot(dx, dy) || 1;
+    const ux = dx / norm, uy = dy / norm;
+    const bays = [
+      // [x0, x1, y below horizon, depth, count, seed]
+      [0.225, 0.385, 7, 46, 10, 331],
+      [0.665, 0.830, 5, 34, 8, 337],
+    ];
+    for (const [x0, x1, y0, depth, count, seed] of bays) {
+      const n = Math.round(count * (0.35 + wf.strength * 0.65));
+      for (let i = 0; i < n; i++) {
+        const t = hash2(i, seed, 7);
+        const px = w * (x0 + (x1 - x0) * hash2(i, seed, 3));
+        const py = horizon + y0 + Math.pow(t, 1.3) * depth;
+        const len = (13 + t * 22) * (0.75 + hash2(i, seed, 11) * 0.55)
+          * (0.6 + wf.strength * 0.5);
+        const a = (0.46 + hash2(i, seed, 13) * 0.36) * wf.strength;
+        /* Crest and shadow as one stroke each, tapered by a
+           gradient so the ends dissolve into the water instead
+           of stopping like chalk. */
+        for (const [off, rgb, alpha, lw] of [
+          [2.2, '16,26,48', a * 0.75, 3.4 + t * 2.2],
+          [0, '255,232,200', a, 2.2 + t * 1.7],
+        ]) {
+          const g = ctx.createLinearGradient(
+            px - ux * len / 2, py - uy * len / 2 + off,
+            px + ux * len / 2, py + uy * len / 2 + off);
+          g.addColorStop(0, `rgba(${rgb},0)`);
+          g.addColorStop(0.35, `rgba(${rgb},${alpha})`);
+          g.addColorStop(0.72, `rgba(${rgb},${alpha * 0.85})`);
+          g.addColorStop(1, `rgba(${rgb},0)`);
+          ctx.strokeStyle = g;
+          ctx.lineWidth = lw;
+          ctx.beginPath();
+          ctx.moveTo(px - ux * len / 2, py - uy * len / 2 + off);
+          ctx.quadraticCurveTo(px - uy * 2.5, py + ux * 2.5 + off,
+            px + ux * len / 2, py + uy * len / 2 + off);
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.restore();
+  }
   const glow = (x, y, r, rgb, alpha) => {
     const g = ctx.createRadialGradient(x, y, 0, x, y, r);
     g.addColorStop(0, `rgba(${rgb},${alpha})`);
@@ -654,10 +863,19 @@ function drawApproachLights(ctx, w, h, game, approach) {
      order, which is why the surface can come up this far without
      going flat. */
   const asphalt = ctx.createLinearGradient(0, yAt(0), 0, yAt(0.96));
-  asphalt.addColorStop(0, 'rgba(236,188,158,.46)');
-  asphalt.addColorStop(0.32, 'rgba(200,176,184,.42)');
-  asphalt.addColorStop(0.65, 'rgba(162,168,198,.39)');
-  asphalt.addColorStop(1, 'rgba(136,146,182,.36)');   // v49: the brightest ground on the field, said louder
+  /* v58: near-opaque now, and the far end no longer the brightest
+     part -- a glowing tip is what made the strip read as a ski jump
+     rising into the sunset. The value sits in the near half, where
+     the landing lamps are, and the far end settles into the dusk. */
+  /* v64: the strip keeps its value -- it is still the brightest
+     ground in the glass -- but it stops being blue. Wet asphalt
+     under this sunset carries mauve and paper-warm grey, so the
+     trapezoid belongs to the dusk and to the cabin behind it
+     instead of arriving from a colder painting. */
+  asphalt.addColorStop(0, 'rgba(178,148,134,.94)');
+  asphalt.addColorStop(0.32, 'rgba(176,152,142,.96)');
+  asphalt.addColorStop(0.65, 'rgba(170,152,148,.97)');
+  asphalt.addColorStop(1, 'rgba(168,150,148,.97)');
   ctx.fillStyle = asphalt;
   ctx.fillRect(cx - wAt(0.96), yAt(0), wAt(0.96) * 2, yAt(0.96) - yAt(0));
   // Damp asphalt mirroring the sky: sunset at the far end, cool near.
@@ -665,8 +883,8 @@ function drawApproachLights(ctx, w, h, game, approach) {
   const sheen = ctx.createLinearGradient(0, yAt(0), 0, yAt(0.96));
   sheen.addColorStop(0, 'rgba(238,168,128,.27)');
   sheen.addColorStop(0.30, 'rgba(196,152,150,.19)');
-  sheen.addColorStop(0.62, 'rgba(130,138,172,.14)');
-  sheen.addColorStop(1, 'rgba(96,110,150,.10)');
+  sheen.addColorStop(0.62, 'rgba(190,150,140,.13)');
+  sheen.addColorStop(1, 'rgba(170,140,136,.09)');
   ctx.fillStyle = sheen;
   ctx.fillRect(cx - wAt(0.96), yAt(0), wAt(0.96) * 2, yAt(0.96) - yAt(0));
   /* The bright road down the middle, where the angle is right. Three
@@ -692,10 +910,10 @@ function drawApproachLights(ctx, w, h, game, approach) {
      give the trapezoid a scale -- without them the strip is any
      length the eye cares to guess. */
   ctx.lineCap = 'round';
-  for (let i = 1; i <= 11; i++) {
-    const t = Math.pow(i / 11, 1.7) * 0.92;
-    ctx.strokeStyle = `rgba(18,22,38,${0.16 + t * 0.14})`;
-    ctx.lineWidth = 0.8 + t * 2.4;
+  for (let z = 8.1; z > 1.0; z -= 1.25) {   // v75: equal slabs, in Z
+    const t = tOfZ(z);
+    ctx.strokeStyle = `rgba(18,22,38,${0.22 + t * 0.20})`;
+    ctx.lineWidth = 1.2 + t * 5;   // v58: crosswise steps the eye can measure the ground by
     ctx.beginPath();
     ctx.moveTo(cx - wAt(t), yAt(t));
     ctx.lineTo(cx + wAt(t), yAt(t));
@@ -708,10 +926,10 @@ function drawApproachLights(ctx, w, h, game, approach) {
      heavier streaks ride inside the bands where somebody arrived
      firmly -- hashed, so a still always catches the same landings. */
   for (const side of [-1, 1]) {
-    for (const [half, alpha] of [[0.105, 0.18], [0.062, 0.27], [0.030, 0.24]]) {
+    for (const [half, alpha] of [[0.105, 0.27], [0.062, 0.38], [0.030, 0.32]]) {
       for (let i = 0; i < 44; i++) {
         const t0 = 0.04 + i / 44 * 0.86, t1 = 0.04 + (i + 1) / 44 * 0.86;
-        const zone = Math.exp(-(((t0 - 0.58) / 0.30) ** 2));
+        const zone = Math.exp(-(((t0 - 0.22) / 0.16) ** 2));   // v58: touchdown zone in the glass, not under the panel
         const a = alpha * (0.25 + 0.75 * zone) * (0.75 + hash2(i, side > 0 ? 41 : 43, 3) * 0.4);
         const off = (t) => side * 0.235 + Math.sin(t * 9 + side * 2.1) * 0.018
           + (hash2(Math.floor(t * 22), 47, 3) - 0.5) * 0.012;
@@ -745,11 +963,11 @@ function drawApproachLights(ctx, w, h, game, approach) {
      flares below, so each halo in the glass has its own reflection
      under it. */
   ctx.globalCompositeOperation = 'lighter';
-  for (let i = 1; i <= 13; i++) {
-    const t = Math.pow(i / 13, 1.85);
+  for (let i = 1; i < lampT.length; i++) {
+    const t = lampT[i];
     for (const side of [-1, 1]) {
       const rgb = t > 0.72 ? '255,205,120' : '255,232,190';
-      const len = h * (0.018 + t * 0.115);
+      const len = 3 + h * 0.35 * (t + vpT) ** 2;   // v75: a world length, foreshortened
       const wid = 2.2 + t * wAt(t) * 0.065;
       const x = cx + side * wAt(t) * 0.93;
       ctx.save();
@@ -789,24 +1007,71 @@ function drawApproachLights(ctx, w, h, game, approach) {
      A dark casing a touch wider than each dash -- the tar seal
      real markings sit in -- gives the white something to be
      white against, and the edge lines get the same treatment. */
-  ctx.fillStyle = 'rgba(10,14,32,.62)';
-  for (let i = 0; i < 6; i++) {
-    const t = 0.035 + Math.pow(i / 6, 1.5) * 0.38;
-    mark(t - 0.006, t + 0.028 + t * 0.05, -0.100, 0.100);
+  /* v58: the markings move into the part of the strip the pilot can
+     actually see, in the order she flies over them. The old set put
+     the aiming bars at t .54 and the threshold at .80 -- both behind
+     the glareshield -- so the visible glass held only a centreline
+     running to a bright point, which is exactly the drawing of a
+     ramp. Ground reads as ground because of the things lying across
+     it: piano keys at the threshold, the number, the aiming bars,
+     each one wider and flatter than the last. Those three crosswise
+     anchors, plus a centreline that stops where the number starts,
+     are the whole fix. */
+  const cased = (t0, t1, f0, f1, pad = 0.022) => {
+    ctx.fillStyle = 'rgba(10,14,32,.66)';
+    mark(t0 - 0.006, t1 + 0.006, f0 - pad, f1 + pad);
+    ctx.fillStyle = 'rgba(255,250,236,.98)';
+    mark(t0, t1, f0, f1);
+  };
+  // Far end bar: the strip ends, in a line, well short of the sky.
+  ctx.fillStyle = 'rgba(40,26,40,.85)';
+  mark(0, 0.018, -1, 1);
+  ctx.fillStyle = 'rgba(214,72,58,.95)';
+  mark(0.004, 0.013, -0.92, 0.92);
+  /* Centreline dashes, in world distance (v75): the same length of
+     paint and the same gap every time, laid from just beyond the
+     aiming bars to the far bar, so the screen does all the
+     shrinking. The near dash keeps the size the old hand-placed one
+     had -- that's the dash the tile is read by -- and the far ones
+     crowd and fine down toward the vanishing point the way real
+     paint does, instead of marching up the strip at even screen
+     intervals. The tar casing is in world units as well, because a
+     fixed t of casing would have swallowed the far dashes whole
+     and merged them into one dark smear. */
+  for (let z = 3.90; z + 0.50 <= 8.80; z += 0.80) {
+    ctx.fillStyle = 'rgba(10,14,32,.66)';
+    mark(tOfZ(z + 0.57), tOfZ(z - 0.07), -0.100, 0.100);
+    ctx.fillStyle = 'rgba(255,250,236,.98)';
+    mark(tOfZ(z + 0.50), tOfZ(z), -0.080, 0.080);
   }
-  ctx.fillStyle = 'rgba(255,250,236,.97)';
-  for (let i = 0; i < 6; i++) {                     // centreline, terrain's stations
-    const t = 0.035 + Math.pow(i / 6, 1.5) * 0.38;
-    mark(t, t + 0.022 + t * 0.05, -0.072, 0.072);   // v45: the centreline survives the shrink
-  }
-  ctx.fillStyle = 'rgba(255,247,228,.92)';
+  // Aiming bars, the pair she is actually aiming at.
   for (const side of [-1, 1]) {
-    mark(0.540, 0.612, side * 0.30, side * 0.52);   // aiming point
-    for (let i = 0; i < 3; i++) {
-      const t = 0.355 + i * 0.055;
-      mark(t, t + 0.028, side * 0.24, side * 0.40);
-      mark(t, t + 0.028, side * 0.50, side * 0.62);
-    }
+    cased(0.182, 0.214, Math.min(side * 0.26, side * 0.54), Math.max(side * 0.26, side * 0.54), 0.020);
+  }
+  /* The number. Painted tall and squashed by the grazing angle the
+     way real threshold numerals are, cased in tar so the white has
+     something to be white against. */
+  ctx.save();
+  ctx.translate(cx, yAt(0.243));
+  ctx.scale(wAt(0.243) / 150, wAt(0.243) / 150 * 0.30);
+  ctx.font = `900 92px ${SANS}`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(10,14,32,.80)'; ctx.lineWidth = 9;
+  ctx.strokeText('01', 0, 0);
+  ctx.fillStyle = 'rgba(255,250,236,.98)';
+  ctx.fillText('01', 0, 0);
+  ctx.restore();
+  /* Threshold piano keys, either side of the cowling and arriving.
+     v75: the row is centred on the centreline it belongs to. Eight
+     keys .145 wide on .245 centres span 1.86 of the strip, so the
+     row starts at -.93; starting at -.86 put the whole row .07 of a
+     half-width to the right, the rightmost key flush with the edge
+     line and a clear margin on the left. On a strip already standing
+     at an angle in the glass, an off-centre threshold is the detail
+     that makes a viewer blame the drawing instead of the wind. */
+  for (let i = 0; i < 8; i++) {
+    const f = -0.93 + i * 0.245;
+    cased(0.262, 0.326, f, f + 0.145, 0.016);
   }
   for (const [style, width] of [['rgba(10,14,32,.66)', 10], ['rgba(255,246,224,1)', 5.2]]) {
     ctx.strokeStyle = style;        // edge lines, cased dark then lit (v46)
@@ -826,11 +1091,11 @@ function drawApproachLights(ctx, w, h, game, approach) {
      lamp stands in, and it's worth a full step of contrast
      without touching the lamp itself. */
   ctx.save();
-  for (let i = 0; i <= 13; i++) {
-    const t = Math.pow(i / 13, 1.85);
+  for (let i = 0; i < lampT.length; i++) {
+    const t = lampT[i];
     for (const side of [-1, 1]) {
       const lx = cx + side * (wAt(t) + 5 + t * 12), ly = yAt(t) - 1;
-      glow(lx, ly, 10 + t * h * 0.055, '8,12,30', 0.52);
+      glow(lx, ly, 5 + (t + vpT) * h * 0.075, '8,12,30', 0.52);
     }
   }
   ctx.restore();
@@ -856,20 +1121,20 @@ function drawApproachLights(ctx, w, h, game, approach) {
 
   // Edge lamps flaring through the pane, red at the far end, warm
   // white down the sides, amber where they're about to go past.
-  for (let i = 0; i <= 13; i++) {
-    const t = Math.pow(i / 13, 1.85);
+  for (let i = 0; i < lampT.length; i++) {
+    const t = lampT[i];
     for (const side of [-1, 1]) {
       const lx = cx + side * (wAt(t) + 5 + t * 12), ly = yAt(t) - 1;
       const rgb = i === 0 ? '255,95,80' : t > 0.72 ? '255,205,120' : '255,238,200';
-      glow(lx, ly, 15 + t * h * 0.12, rgb, 0.78 + t * 0.22);   // v49: on a brighter field now
+      glow(lx, ly, 7 + (t + vpT) * h * 0.14, rgb, 0.72 + t * 0.28);   // v49/v75
       /* v48: the cores grow, not the glare. A five-times shrink keeps
          bright points and averages halos into the dusk, so the lamp
          itself -- warm disc, white heart -- is what has to be bigger
          if the two rows are still going to converge in the tile. */
       ctx.fillStyle = `rgba(${rgb},1)`;
-      ctx.beginPath(); ctx.arc(lx, ly, 3.6 + t * 5.8, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(lx, ly, 1.6 + (t + vpT) * 13, 0, TAU); ctx.fill();
       ctx.fillStyle = 'rgba(255,255,248,.97)';
-      ctx.beginPath(); ctx.arc(lx, ly, 1.8 + t * 2.8, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(lx, ly, 0.9 + (t + vpT) * 6.5, 0, TAU); ctx.fill();
     }
   }
 
@@ -888,8 +1153,8 @@ function drawApproachLights(ctx, w, h, game, approach) {
     (14 + beacon * 22) * tpu, '120,255,190', 0.25 + beacon * 0.4);
   for (let i = 0; i <= 10; i++) {
     const lx = cx + (i / 10 - 0.5) * 2 * wAt(0.805) * 0.96;
-    glow(lx, yAt(0.805), h * 0.072, '90,255,180', 0.95);   // v49: greens with real spill
-    ctx.fillStyle = 'rgba(150,255,205,.95)';
+    glow(lx, yAt(0.805), h * 0.072, '84,190,150', 0.72);   // v49: greens with real spill
+    ctx.fillStyle = 'rgba(170,225,195,.95)';
     ctx.beginPath(); ctx.arc(lx, yAt(0.805), 4.2, 0, TAU); ctx.fill();
   }
   ctx.restore();
@@ -906,7 +1171,7 @@ function drawApproachLights(ctx, w, h, game, approach) {
      voice. The verges were out-talking the strip they flank; now the
      paper frames the landing instead of competing with it. */
   ctx.save();
-  ctx.globalAlpha = 0.76;
+  ctx.globalAlpha = 0.32;   // v75d: paper in the gloom, working lights in charge
   drawApproachLanterns(ctx, w, h, game, approach, cx, yAt, wAt);
   ctx.restore();
 
@@ -922,15 +1187,15 @@ function drawApproachLights(ctx, w, h, game, approach) {
      edge-lamp cores get the same treatment, because the two
      converging rows are the sentence the whole glass is saying
      and the lanterns don't get to edit it. */
-  for (let i = 0; i <= 13; i++) {
-    const t = Math.pow(i / 13, 1.85);
+  for (let i = 0; i < lampT.length; i++) {
+    const t = lampT[i];
     for (const side of [-1, 1]) {
       const lx = cx + side * (wAt(t) + 5 + t * 12), ly = yAt(t) - 1;
       const rgb = i === 0 ? '255,80,64' : t > 0.72 ? '255,205,120' : '255,238,200';
       ctx.fillStyle = `rgba(${rgb},1)`;
-      ctx.beginPath(); ctx.arc(lx, ly, 4.6 + t * 7.4, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(lx, ly, 2.8 + (t + vpT) * 18 + (i === 0 ? 1.8 : 0), 0, TAU); ctx.fill();   // v75d: cores the night can't swallow
       ctx.fillStyle = i === 0 ? 'rgba(255,190,170,.95)' : 'rgba(255,255,248,.97)';
-      ctx.beginPath(); ctx.arc(lx, ly, 2.4 + t * 3.8, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(lx, ly, 1.0 + (t + vpT) * 7 + (i === 0 ? 0.8 : 0), 0, TAU); ctx.fill();
     }
   }
   /* PAPI, relit from the glidepath. Whites count from the left the
@@ -985,38 +1250,174 @@ function drawApproachLights(ctx, w, h, game, approach) {
     ctx.fill();
   }
 
+  /* v66: the windsock, which terrain has always painted and the
+     seat has always hidden. Terrain stands it at t=.78 for a
+     chase camera, and from in here that station is behind the
+     glareshield, so the one object on any airfield whose whole
+     job is showing the wind never made it into the glass. It
+     stands in strip coordinates on the left verge instead, out
+     with the houses and clear of the PAPI boxes the pilot is
+     counting, at the size a sock really has beside them.
+
+     Its pose is the honest part. The tower just said eleven
+     knots falling to four, and a sock in four knots with the
+     gusts still in it does not stream stiffly -- it reaches
+     downwind, sags through the middle and lets the tip droop
+     and flap. So extension reads the surface wind plus part of
+     the gust, the reach reads how much of the wind is across
+     the nose (a pure headwind sock points at the pilot and
+     foreshortens), and the ripple quickens with the rough air.
+     A calm evening hangs it limp against the pole; a working
+     wind lifts it. Either way it agrees with the crab, the
+     windrows and the paper, because all four read windField(). */
+  {
+    const st = 0.365, ww = wAt(st);
+    const bx = cx - ww * 2.18, by = yAt(st) + ww * 0.02;
+    const poleH = ww * 0.46;
+    const topX = bx, topY = by - poleH;
+    // Foot shadow, away from the sun like every other shadow here.
+    ctx.fillStyle = 'rgba(10,18,32,.40)';
+    ctx.beginPath();
+    ctx.ellipse(bx - ww * 0.07, by + 2, ww * 0.13, ww * 0.026, 0.05, 0, TAU);
+    ctx.fill();
+    // The pole, with its cross pins and the obstruction lamp.
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(38,34,48,.95)';
+    ctx.lineWidth = 4.4;
+    ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(topX, topY); ctx.stroke();
+    ctx.strokeStyle = 'rgba(232,220,200,.92)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.moveTo(bx - 1, by); ctx.lineTo(topX - 1, topY); ctx.stroke();
+    ctx.strokeStyle = 'rgba(60,54,72,.85)';
+    ctx.lineWidth = 1.4;
+    for (const f of [0.3, 0.58, 0.84]) {
+      ctx.beginPath();
+      ctx.moveTo(bx - 5, by - poleH * f); ctx.lineTo(bx + 5, by - poleH * f);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#ff7a66';
+    ctx.beginPath(); ctx.arc(topX, topY - 4, 2.8, 0, TAU); ctx.fill();
+
+    const dir = wf.cross >= 0 ? 1 : -1;
+    const extend = clamp((wf.surfaceKt + wf.gustKt * 0.6
+      + wf.shearKt * 0.22) / 15, 0.08, 1);
+    const reach = (0.38 + 0.62 * Math.abs(wf.cross)) * (0.45 + extend * 0.55);
+    const len = ww * 0.70 * reach;
+    const droop = ww * 0.25 * (1 - extend);
+    /* Five bands along a sagging spine. The mouth leaves the ring
+       level, because the ring holds it; the sag builds toward
+       the tip, where nothing holds anything, and the ripple
+       rides on top at the rough air's own rate. */
+    const spine = (q) => [
+      topX + dir * (4 + len * q),
+      topY + 3 + droop * q * q
+        + Math.sin(time * (2.2 + wf.rough * 4.5) + q * 4.4)
+          * (1.2 + wf.rough * 3.2) * q,
+    ];
+    const mouthR = ww * 0.070;
+    for (let i = 4; i >= 0; i--) {
+      const q0 = i / 5, q1 = (i + 1) / 5;
+      const [x0, y0] = spine(q0), [x1, y1] = spine(q1);
+      const r0 = mouthR * (1 - q0 * 0.62), r1 = mouthR * (1 - q1 * 0.62);
+      ctx.fillStyle = i % 2 ? '#f2e3c8' : '#e06a4a';
+      ctx.strokeStyle = 'rgba(52,30,34,.75)';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0 - r0); ctx.lineTo(x1, y1 - r1);
+      ctx.lineTo(x1, y1 + r1); ctx.lineTo(x0, y0 + r0);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      // The underside in shade, so the cone stays round.
+      ctx.fillStyle = 'rgba(90,44,48,.34)';
+      ctx.beginPath();
+      ctx.moveTo(x0, y0 + r0 * 0.25); ctx.lineTo(x1, y1 + r1 * 0.25);
+      ctx.lineTo(x1, y1 + r1); ctx.lineTo(x0, y0 + r0);
+      ctx.closePath(); ctx.fill();
+      // Sun along the top seam.
+      ctx.strokeStyle = 'rgba(255,224,180,.75)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(x0, y0 - r0 + 1); ctx.lineTo(x1, y1 - r1 + 1);
+      ctx.stroke();
+    }
+    /* The mouth ring, an ellipse because the sock isn't square
+       to the pilot -- the same foreshortening the reach uses. */
+    const [mx, my] = spine(0);
+    ctx.strokeStyle = 'rgba(40,36,52,.95)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(mx, my, mouthR * (0.35 + Math.abs(wf.along) * 0.4),
+      mouthR, 0, 0, TAU);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(30,18,28,.85)';
+    ctx.beginPath();
+    ctx.ellipse(mx, my, mouthR * (0.28 + Math.abs(wf.along) * 0.34),
+      mouthR * 0.86, 0, 0, TAU);
+    ctx.fill();
+  }
+
   /* Rough air, made visible without inventing weather. There's no
      rain on this route and a grey shaft would contradict every
      other frame, so the shear shows the way a pilot actually sees
-     it at dusk: torn horizontal streaks of lit air shearing across
-     the far end and the verges, all running the same way, all
-     faster than the near layer's polite speed lines. Strength
-     follows the measured shear, so a calm final stays calm. */
-  const shear = clamp((approach.shearKt || 0) / 11, 0, 1);
-  if (shear > 0.1) {
+     it at dusk: air torn into long streaks just over the ground,
+     running downwind across the verges and the far end, faster
+     than the near layer's polite speed lines.
+
+     v66 makes them few, long and honest about direction. The old
+     version drew twenty-six faint horizontal lines at any height
+     the hash chose, which at tile size was neither wind nor
+     weather, just a dirty pane -- and horizontal was wrong
+     anyway, because this wind is mostly headwind with a left
+     cross part, so the air runs toward the aeroplane and to her
+     right. Now a dozen streaks share windField()'s direction
+     with the sock and the windrows, each one a lit core over the
+     mauve shadow of the dust in it, so it reads over pale
+     asphalt and dark grass alike. They key off `rough` alone:
+     smooth wind, however strong, doesn't tear, and a calm final
+     gets a clean pane. */
+  if (wf.rough > 0.12) {
     ctx.save();
     ctx.lineCap = 'round';
-    for (let i = 0; i < 26; i++) {
-      const t = hash2(i, 211, 3);
-      const y = horizon - h * 0.05 + Math.pow(t, 1.4) * h * 0.42;
-      const drift = ((hash2(i, 211, 7) + time * (0.16 + shear * 0.22)
-        * (0.7 + hash2(i, 211, 11) * 0.7)) % 1.3) - 0.15;
-      const x = drift * w;
-      const len = (30 + hash2(i, 211, 13) * 90) * (0.5 + t) * shear;
-      const dip = (hash2(i, 211, 17) - 0.35) * h * 0.03;
-      const alpha = Math.sin(clamp(drift, 0, 1) * Math.PI)
-        * (0.10 + shear * 0.20) * (0.4 + hash2(i, 211, 19) * 0.6);
-      if (alpha <= 0.01) continue;
-      const g = ctx.createLinearGradient(x, y, x + len, y + dip);
-      g.addColorStop(0, 'rgba(255,224,190,0)');
-      g.addColorStop(0.5, `rgba(255,230,200,${alpha})`);
-      g.addColorStop(1, 'rgba(255,224,190,0)');
-      ctx.strokeStyle = g;
-      ctx.lineWidth = 1 + t * 2.2;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.quadraticCurveTo(x + len * 0.5, y + dip * 0.3 - h * 0.006, x + len, y + dip);
-      ctx.stroke();
+    const dx = wf.cross, dy = -wf.along * 0.10;
+    const norm = Math.hypot(dx, dy) || 1;
+    const ux = dx / norm, uy = dy / norm;
+    /* Stations on the verges, in strip coordinates, because that
+       is where a pilot sees gust air: dust and spray skimming the
+       grass and the water beside the strip, not scratches ruled
+       across the asphalt she's aiming at. Each streak keeps its
+       station and slides downwind around it with the clock, so
+       live they hurry past the stakes and in a still they still
+       belong to the ground under them. */
+    const n = Math.round(5 + wf.rough * 7);
+    for (let i = 0; i < n; i++) {
+      const t = 0.04 + Math.pow(hash2(i, 211, 3), 1.3) * 0.46;
+      const side = i % 2 ? 1 : -1;
+      const ww = wAt(t);
+      const slide = Math.sin(time * (0.5 + wf.rough * 1.1)
+        + hash2(i, 211, 7) * 6.3) * ww * 0.35;
+      const x = cx + side * ww * (1.35 + hash2(i, 211, 11) * 1.05)
+        + ux * slide;
+      const y = yAt(t) - (4 + hash2(i, 211, 17) * ww * 0.16) + uy * slide;
+      const len = ww * (0.55 + hash2(i, 211, 13) * 0.65)
+        * (0.6 + wf.rough * 0.55);
+      const a = (0.34 + hash2(i, 211, 19) * 0.30) * wf.rough;
+      for (const [off, rgb, alpha, lw] of [
+        [3, '58,42,66', a * 0.50, 3.2 + t * 5],
+        [0, '255,230,198', a, 1.9 + t * 3],
+      ]) {
+        const g = ctx.createLinearGradient(
+          x - ux * len / 2, y - uy * len / 2 + off,
+          x + ux * len / 2, y + uy * len / 2 + off);
+        g.addColorStop(0, `rgba(${rgb},0)`);
+        g.addColorStop(0.38, `rgba(${rgb},${alpha})`);
+        g.addColorStop(0.75, `rgba(${rgb},${alpha * 0.8})`);
+        g.addColorStop(1, `rgba(${rgb},0)`);
+        ctx.strokeStyle = g;
+        ctx.lineWidth = lw;
+        ctx.beginPath();
+        ctx.moveTo(x - ux * len / 2, y - uy * len / 2 + off);
+        ctx.quadraticCurveTo(x, y - 2 - t * 6 + off,
+          x + ux * len / 2, y + uy * len / 2 + off);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -1058,6 +1459,7 @@ function drawApproachLights(ctx, w, h, game, approach) {
 function drawApproachLanterns(ctx, w, h, game, approach, cx, yAt, wAt) {
   const { time } = game;
   const shear = clamp((approach.shearKt || 0) / 11, 0, 1);
+  const wf = windField(game, approach);
   const bez = (p0, pc, p1, q) => {
     const u = 1 - q;
     return [u * u * p0[0] + 2 * u * q * pc[0] + q * q * p1[0],
@@ -1085,10 +1487,21 @@ function drawApproachLanterns(ctx, w, h, game, approach, cx, yAt, wAt) {
      detail is spent only where it can be seen; beyond that a lit bead
      with a cap is the honest version of the same object. */
   const hang = (x, y, cord, r, i, alpha = 1) => {
-    const sway = Math.sin(time * (1.6 + shear * 2.4) + i * 1.73)
-      * r * 0.16 * (0.45 + shear);
-    const lx = x + (0.10 + shear * 0.62) * r + sway;
-    const ly = y + cord + r * 1.02;
+    /* v66: the paper hangs like a pendulum in the measured wind,
+       not a few polite pixels to the right. The old lean was half
+       a lantern radius whatever the wind did, which nobody could
+       see and which pointed right even when the wind didn't. Now
+       the whole drop -- cord plus lantern -- swings downwind
+       through an angle the wind's strength sets, the lantern
+       rises a little as it swings the way pendulums do, and the
+       sway on top of the lean is the gusts worrying at it, each
+       lantern on its own phase. Calm hangs straight down. */
+    const lean = wf.cross * wf.strength * 0.62
+      + Math.sin(time * (1.6 + wf.rough * 2.6) + i * 1.73)
+        * (0.03 + wf.rough * 0.10);
+    const drop = cord * 1.7 + r * 1.02;
+    const lx = x + Math.sin(lean) * drop * 1.6;
+    const ly = y + drop * (1 - Math.abs(Math.sin(lean)) * 0.22);
     ctx.strokeStyle = 'rgba(38,30,40,.88)';
     ctx.lineWidth = clamp(r * 0.10, 0.8, 1.8);
     ctx.beginPath();
@@ -1105,7 +1518,7 @@ function drawApproachLanterns(ctx, w, h, game, approach, cx, yAt, wAt) {
       ctx.fillStyle = g;
       ctx.beginPath(); ctx.arc(lx, ly, r * 2.7, 0, TAU); ctx.fill();
       ctx.fillStyle = i % 8 === 5 ? '#c4524e' : '#ffd98a';
-      ctx.beginPath(); ctx.ellipse(lx, ly, r * 0.78, r, 0.08, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(lx, ly, r * 0.78, r, lean * 0.8, 0, TAU); ctx.fill();
       ctx.fillStyle = '#7e2733';
       ctx.fillRect(lx - r * 0.42, ly - r * 1.16, r * 0.84, Math.max(1.2, r * 0.28));
     } else {
@@ -1248,14 +1661,21 @@ function drawApproachLanterns(ctx, w, h, game, approach, cx, yAt, wAt) {
         const py = ty + mastH * 0.10;
         // Short enough that even the windward pennant, streaming
         // toward the strip, never reaches the edge lamps.
-        const len = ww * (0.13 + shear * 0.07);
-        const wave = Math.sin(time * (3 + shear * 5) + side * 2.1) * ww * 0.035;
+        /* v66: downwind, whichever way that is, and limp when the
+           wind is. The pennant used to stream right at a fixed
+           length on every evening the game has. */
+        const pdir = wf.cross >= 0 ? 1 : -1;
+        const len = ww * (0.05 + wf.strength * 0.15)
+          * (0.45 + 0.55 * Math.abs(wf.cross)) * pdir;
+        const sag = ww * 0.07 * (1 - wf.strength);
+        const wave = Math.sin(time * (3 + wf.rough * 6) + side * 2.1)
+          * ww * (0.012 + wf.rough * 0.032);
         ctx.fillStyle = side < 0 ? '#b4484d' : '#1f7a6e';
         ctx.beginPath();
         ctx.moveTo(tx, py - ww * 0.045);
-        ctx.quadraticCurveTo(tx + len * 0.55, py - ww * 0.05 + wave,
-          tx + len, py + wave * 1.6);
-        ctx.quadraticCurveTo(tx + len * 0.55, py + ww * 0.035 + wave,
+        ctx.quadraticCurveTo(tx + len * 0.55, py - ww * 0.05 + wave + sag * 0.4,
+          tx + len, py + wave * 1.6 + sag);
+        ctx.quadraticCurveTo(tx + len * 0.55, py + ww * 0.035 + wave + sag * 0.4,
           tx, py + ww * 0.045);
         ctx.closePath(); ctx.fill();
         ctx.fillStyle = 'rgba(255,224,170,.9)';
@@ -1839,132 +2259,273 @@ function cumulus(ctx, cx, cy, halfW, halfH, night, seed) {
 }
 
 /* ---------------------------------------------------------------------------
-   The lantern ring — one of them, big, on the nose.
+   The postal lantern gate, head-on (v68).
 
-   v9 had three gates on one sightline plus catenary strings running
-   off both rims, and v10's brighter sky washed the whole assembly
-   into the haze. Additive glow can't win against a pale sky; it just
-   turns white. What actually makes lanterns read at dusk is darkness
-   behind them, so the ring gets a feathered dark mouth, a dark rope
-   for the lanterns to hang from, and lanterns big and opaque enough
-   to be objects rather than dots. The bloom stays outside the rim,
-   where it belongs.
+   This seat was the last camera still flying at a bamboo circle.
+   v66 rebuilt the hero gate as carpentry — two timber masts on
+   their reefs, a red beam, bunting, six crown lanterns and the
+   envelope banner — v67 gave dawn the same structure and taught
+   the burst to celebrate along the timber, and the windshield
+   went on showing a hoop with a mint guide ring inside it. Worse,
+   it showed both: drawOutside borrowed terrain's 'ring' world,
+   whose side-on hero gate stood in the glass behind the circle,
+   so a pilot closing on a gate saw two different objects claiming
+   to be the one she was about to thread.
 
-   Position is still the flight state talking. The ring slides with
-   bearing error at about two pixels a degree, capped well out at the
-   posts, and it rises and falls with pitch. Ten degrees off line puts
-   it a thumb's width off the spinner, which is both true and still
-   centred enough to be the subject of the frame.
+   The gate below is that same structure from the aeroplane's own
+   seat, which changes what the drawing has to prove. Head-on,
+   symmetry does most of the work and the opening itself is the
+   subject: masts that lean out to reefs the glareshield will
+   swallow, a beam whose ends sweep up past red beacons, and the
+   banner hanging dead centre where the spinner points, because
+   the envelope is the aiming mark now and no neon hoop has to
+   explain it. It isn't a diagram, though. The pilot is rarely
+   square to a gate, so the bearing error that slides the frame
+   across the glass also brings one mast a step nearer — taller,
+   thicker, its lanterns a size up — and the course's next gate
+   stands small and pale through the opening, up and to the side
+   where the route bends. Buoy lights still run away on the water
+   under it, and the cowling eating the nearest pair is still the
+   occlusion that sells the rest.
+
+   One station table serves the whole seat. gateStations() names
+   the mast heads, the bases and the beam ends in the gate's own
+   unit, and everything else — ropes, strands, crown, banner —
+   derives from those numbers here, in particles' gate-frame
+   burst, and in the cabin embers that come through the glass.
+   That is what lets the pass light this gate's actual lanterns
+   in fuse order instead of flaring a rim that isn't there.
+
+   Position is still the flight state talking. The gate slides
+   with bearing error, rises and falls with pitch, grows as the
+   distance closes, and rolls with the bank the way the horizon
+   does — the panel stays put, the world tilts.
    --------------------------------------------------------------------------- */
-function drawRingAhead(ctx, w, h, game, scale = 1) {
+
+/* The carpentry in its own unit (R, a touch over the old ring's
+   ry), origin at the opening's centre. Verticals run a little
+   shorter than terrain's hero gate, because this frame has a
+   header above and a glareshield below and the beacons have to
+   live between them at passing size; the masts make the width
+   back, so the opening the pilot aims at is wider than the hoop
+   ever was. `near` is the yaw: how much nearer the right mast
+   stands, from the same bearing error that slides the gate. */
+function gateStations(w, h, game) {
+  const { cx, cy, rx, ry, roll } = ringGeometry(w, h, game);
+  const error = clamp(angleDelta(game.plane.heading,
+    game.targetBearing ?? 74), -40, 40);
+  const near = clamp(error, -24, 24) / 24;      // +1: gate to the right, right mast nearer
+  const R = ry * 1.07;
+  const liftL = 0.94 - near * 0.035, liftR = 0.98 + near * 0.035;
+  return {
+    cx, cy: cy + R * 0.06, rx, ry, roll, R, near,
+    topFar: [-(1.26 - near * 0.05), -liftL],
+    topNear: [1.30 + near * 0.05, -liftR],
+    baseFar: [-(1.34 - near * 0.05), 0.86 - near * 0.04],
+    baseNear: [1.40 + near * 0.05, 0.92 + near * 0.04],
+    beamA: [-(1.58 - near * 0.05), -liftL - 0.07],
+    beamB: [1.66 + near * 0.05, -liftR - 0.07],
+  };
+}
+
+/* Every lamp the gate hangs, in station units — the crown's six,
+   four a strand, the two red beacons. The burst derives the same
+   list from the same stations; the cabin embers shake loose from
+   it. One list, so no layer can light a lantern another layer
+   didn't hang. */
+function gateLamps(G) {
+  const sagPt = (a, b, sag, t) => [lerp(a[0], b[0], t),
+    lerp(a[1], b[1], t) + sag * 4 * t * (1 - t)];
+  const lowFar = [G.topFar[0] + 0.05, G.topFar[1] + 0.08];
+  const lowNear = [G.topNear[0] - 0.05, G.topNear[1] + 0.08];
+  const lamps = [];
+  for (const t of [0.070, 0.175, 0.275, 0.725, 0.825, 0.930]) {
+    const p = sagPt(lowFar, lowNear, 0.09, t);
+    const r = (0.118 + t * 0.022) * (0.95 + hash2(t * 100 | 0, 61, 3) * 0.12);
+    lamps.push([p[0], p[1] + 0.04 + r * 0.95]);
+  }
+  for (const [top, inward] of [[G.topFar, 1], [G.topNear, -1]]) {
+    const x = top[0] + inward * 0.20;
+    const y0 = top[1] + 0.16;
+    for (let i = 0; i < 4; i++) {
+      const t = i / 3;
+      lamps.push([x + inward * 0.05 * Math.sin(t * Math.PI),
+        y0 + 0.14 + (0.28 - y0 - 0.14) * t]);
+    }
+  }
+  lamps.push([G.topFar[0], G.topFar[1] - 0.10 - 0.115 * 0.85]);
+  lamps.push([G.topNear[0], G.topNear[1] - 0.11 - 0.135 * 0.85]);
+  return lamps;
+}
+
+function drawGateAhead(ctx, w, h, game, scale = 1) {
   const { scene, time } = game;
   const { u } = layout(w, h);
-  const { cx, cy, rx, ry, roll } = ringGeometry(w, h, game);
+  const G = gateStations(w, h, game);
+  const { R, topFar, topNear, baseFar, baseNear, beamA, beamB } = G;
+  const night = scene === 'dusk';
+  /* Detail earns its place as the gate closes, the way terrain's
+     does: at half a kilometre this is masts, beam, banner and lit
+     paper, and the grain, crates and keeper arrive with the size
+     that can show them. */
+  const close = scale > 0.68;
 
   ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate(roll);
+  ctx.translate(G.cx, G.cy);
+  ctx.rotate(G.roll);
   ctx.scale(scale, scale);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (scale < 0.8) ctx.globalAlpha = 0.86 + scale * 0.16;
 
-  /* The ring is a circle in space now, not an ellipse on the glass.
-     The aeroplane almost never meets a gate square-on — it's a few
-     degrees off the course line and a little below the ring's centre
-     — so the hoop gets a real yaw and pitch and a perspective divide
-     at about three radii out. The near side (lower left) swings
-     toward the pilot: its lanterns grow, their spacing opens up and
-     the rope thickens, while the far side (upper right) shrinks,
-     crowds together and hazes slightly. That gradient across one
-     object is what the flat ellipse could never say — every lantern
-     the same distance away meant no approach speed at all. The next
-     ring already hung up and to the right, so the tilt also points
-     the course where it was always going.
-     project() returns [x, y, k], k being the perspective scale at
-     that point of the circle; everything hung on the ring — mouth,
-     bloom, guide hoop, rope, lanterns — goes through it, so no layer
-     can quietly stay flat while the others turn. */
-  const yaw = 0.36, tilt = -0.18, dist = 2.9;
-  const project = (a, r = 1) => {
-    const X = Math.cos(a) * r, Y = Math.sin(a) * r;
-    const x1 = X * Math.cos(yaw), z1 = X * Math.sin(yaw);
-    const y2 = Y * Math.cos(tilt) - z1 * Math.sin(tilt);
-    const z2 = Y * Math.sin(tilt) + z1 * Math.cos(tilt);
-    const k = dist / (dist + z2);
-    return [x1 * rx * 1.04 * k, y2 * ry * k, k];
+  const P = ([x, y]) => [x * R, y * R];
+  const line = (a, b, style, width) => {
+    ctx.strokeStyle = style; ctx.lineWidth = width;
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
   };
-  const ringPath = (r = 1) => {
-    ctx.beginPath();
-    for (let i = 0; i <= 48; i++) {
-      const [px, py] = project((i / 48) * TAU, r);
-      if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+  const sagPt = (a, b, sag, t) => [lerp(a[0], b[0], t),
+    lerp(a[1], b[1], t) + sag * 4 * t * (1 - t)];
+  const rope = (a, b, sag, width = 2.4) => {
+    for (const [style, wd, dy] of [['rgba(24,18,30,.94)', width + 1.8, 0],
+      ['rgba(255,216,160,.72)', width * 0.5, -1.2 * u]]) {
+      ctx.strokeStyle = style; ctx.lineWidth = Math.max(0.8, wd * u);
+      ctx.beginPath();
+      for (let i = 0; i <= 32; i++) {
+        const p = sagPt(a, b, sag, i / 32);
+        if (i) ctx.lineTo(p[0], p[1] + dy); else ctx.moveTo(p[0], p[1] + dy);
+      }
+      ctx.stroke();
     }
-    ctx.closePath();
   };
 
-  /* The mouth of the ring. Feathered at the rim so it reads as air in
-     shadow rather than a portal, but dark enough in the middle that
-     the islands behind it drop back and the lanterns come forward.
-     The dark pool leans toward the far side, where the pilot is
-     looking through the most shaded air. */
-  const mouth = ctx.createRadialGradient(rx * 0.10, -ry * 0.08, rx * 0.1, 0, 0, rx * 1.12);
-  mouth.addColorStop(0, 'rgba(14,22,52,.40)');
-  mouth.addColorStop(0.72, 'rgba(16,26,58,.34)');
-  mouth.addColorStop(0.92, 'rgba(18,30,64,.16)');
-  mouth.addColorStop(1, 'rgba(18,30,64,0)');
-  ctx.fillStyle = mouth;
-  ringPath(1.10); ctx.fill();
-
-  /* Depth through the ring, not just around it. The circuit's next
-     ring hangs a mile further on, up and to the right where the course
-     bends toward the village: a third the size, washed pale by the air
-     in between, its lanterns down to beads of light and its guide hoop
-     barely there. Seeing the next gate through this one is what turns
-     a hoop in the sky into a course you're flying, and the size jump
-     between the two does more for distance than any amount of haze.
-     v9's three gates on one sightline failed because they were equal
-     citizens; this one knows it's scenery. */
-  ctx.save();
-  ctx.translate(rx * 0.36, -ry * 0.20);
-  const fx = rx * 0.30, fy = fx * 0.82;
-  ctx.strokeStyle = 'rgba(70,60,74,.45)';
-  ctx.lineWidth = 1.4 * u;
-  ctx.beginPath(); ctx.ellipse(0, 0, fx, fy, 0, 0, TAU); ctx.stroke();
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.strokeStyle = 'rgba(96,240,216,.30)';
-  ctx.lineWidth = 2.4 * u;
-  ctx.beginPath(); ctx.ellipse(0, 0, fx * 0.84, fy * 0.84, 0, 0, TAU); ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,196,120,.20)';
-  ctx.lineWidth = 7 * u;
-  ctx.beginPath(); ctx.ellipse(0, 0, fx, fy, 0, 0, TAU); ctx.stroke();
-  ctx.globalCompositeOperation = 'source-over';
-  for (let i = 0; i < 12; i++) {
-    const a = ((i + 0.5) / 12) * TAU;
-    const bx = Math.cos(a) * fx + Math.sin(time * 1.1 + i * 1.7) * 1.2 * u;
-    const by = Math.sin(a) * fy + (3 + hash2(i, 97, 5) * 3) * u;
-    const br = h * 0.0095 * (0.85 + hash2(i, 97, 9) * 0.3);
-    const bead = ctx.createRadialGradient(bx, by, 0, bx, by, br * 2.6);
-    bead.addColorStop(0, 'rgba(255,226,172,.95)');
-    bead.addColorStop(0.4, 'rgba(255,192,112,.55)');
-    bead.addColorStop(1, 'rgba(255,182,94,0)');
-    ctx.fillStyle = bead;
-    ctx.beginPath(); ctx.arc(bx, by, br * 2.6, 0, TAU); ctx.fill();
-    ctx.fillStyle = i % 5 === 3 ? 'rgba(196,110,96,.9)' : 'rgba(250,206,140,.95)';
-    ctx.beginPath(); ctx.ellipse(bx, by, br * 0.78, br, 0, 0, TAU); ctx.fill();
-    ctx.fillStyle = 'rgba(110,60,50,.8)';
-    ctx.fillRect(bx - br * 0.4, by - br * 1.18, br * 0.8, br * 0.3);
+  /* Deep air inside the opening, open at the bottom. The hoop
+     clipped a dark pool to its circle; a gate's shade is a
+     feathered trapezoid between the masts that gives out before
+     the water, so the banner and the paper read against dusk
+     while the next gate and the buoy channel still show through
+     underneath. Inset passes rather than a blur, because this
+     draws live every frame. */
+  const mouthTop = -R * 0.92, mouthBot = R * 0.78;
+  for (let i = 0; i < 5; i++) {
+    const inset = i * R * 0.14;
+    const g = ctx.createLinearGradient(0, mouthTop, 0, mouthBot);
+    g.addColorStop(0, night ? 'rgba(6,10,34,.15)' : 'rgba(8,14,42,.12)');
+    g.addColorStop(0.45, 'rgba(9,18,50,.095)');
+    g.addColorStop(1, 'rgba(12,26,60,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(topFar[0] * R + inset * 0.35, mouthTop + i * R * 0.03);
+    ctx.lineTo(topNear[0] * R - inset * 0.35, mouthTop - R * 0.04 + i * R * 0.03);
+    ctx.lineTo(baseNear[0] * R - inset, mouthBot);
+    ctx.lineTo(baseFar[0] * R + inset, mouthBot - R * 0.08);
+    ctx.closePath(); ctx.fill();
   }
-  ctx.restore();
 
-  /* The lantern channel on the water below: paired buoy lights running
-     away under the ring, wide and bright where they're near, pinching
-     together and dimming as they go, each with its reflection smeared
-     toward the aeroplane. The cowling and the glareshield swallow the
-     nearest pair, which is exactly the occlusion that sells the rest. */
+  /* The course's next gate, through this one. A mile further on,
+     up and to the right where the route bends toward the village:
+     the same carpentry at a third of the size — masts, red beam,
+     banner, lamps down to beads — washed pale by the air between.
+     Seeing it framed by this gate's strands is what turns one
+     structure into a circuit, and it's the honest replacement
+     for the little hoop that used to hang here. */
+  {
+    ctx.save();
+    ctx.translate(R * 0.42, R * 0.02);
+    const n = R * 0.34;                       // its own unit
+    const haze = night ? 'rgba(120,150,190,.28)' : 'rgba(255,206,165,.30)';
+    for (const side of [-1, 1]) {
+      line([side * n * 1.30, -n * 0.96], [side * n * 1.38, n * 1.05],
+        'rgba(46,38,58,.82)', Math.max(2, n * 0.13));
+      line([side * n * 1.30 + n * 0.05, -n * 0.96], [side * n * 1.38 + n * 0.05, n * 1.05],
+        'rgba(255,202,138,.55)', Math.max(1, n * 0.04));
+      for (const [t, col] of [[0.35, 'rgba(233,211,164,.85)'], [0.62, 'rgba(178,58,46,.85)']]) {
+        const y = lerp(n * 1.05, -n * 0.96, t);
+        line([side * n * (1.38 - t * 0.08), y], [side * n * (1.38 - t * 0.08), y - n * 0.10],
+          col, Math.max(2.4, n * 0.15));
+      }
+      ctx.fillStyle = 'rgba(30,32,52,.85)';   // its reef, no more than a dark foot
+      ctx.beginPath();
+      ctx.ellipse(side * n * 1.38, n * 1.10, n * 0.42, n * 0.13, 0, 0, TAU);
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(140,44,38,.9)';   // the beam, ends swept up
+    ctx.lineWidth = Math.max(3, n * 0.15);
+    ctx.beginPath();
+    for (let i = 0; i <= 16; i++) {
+      const t = i / 16;
+      const x = lerp(-n * 1.62, n * 1.62, t);
+      const y = -n * 1.03 + Math.sin(t * Math.PI) * n * 0.06
+        - Math.pow(Math.abs(t - 0.5) * 2, 3) * n * 0.08;
+      if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,214,156,.8)';
+    ctx.lineWidth = Math.max(1, n * 0.035);
+    ctx.beginPath(); ctx.moveTo(-n * 1.62, -n * 1.14);
+    ctx.quadraticCurveTo(0, -n * 1.02, n * 1.62, -n * 1.14); ctx.stroke();
+    rope([-n * 1.22, -n * 0.86], [n * 1.22, -n * 0.86], n * 0.10, 1.4);
+    /* Its banner: a red rectangle with a cream envelope, which at
+       this size is all a banner can honestly say. */
+    ctx.fillStyle = 'rgba(150,46,40,.94)';
+    ctx.fillRect(-n * 0.36, -n * 0.78, n * 0.72, n * 0.38);
+    ctx.strokeStyle = 'rgba(240,220,176,.85)';
+    ctx.lineWidth = Math.max(1, n * 0.03);
+    ctx.strokeRect(-n * 0.31, -n * 0.73, n * 0.62, n * 0.28);
+    ctx.fillStyle = 'rgba(246,231,196,.95)';
+    ctx.fillRect(-n * 0.17, -n * 0.69, n * 0.34, n * 0.19);
+    ctx.fillStyle = '#b23a2e';
+    ctx.beginPath(); ctx.arc(0, -n * 0.58, Math.max(1.4, n * 0.05), 0, TAU); ctx.fill();
+    /* Lamps as beads: crown, strands, beacons. */
+    const beads = [];
+    for (const t of [0.08, 0.19, 0.29, 0.71, 0.81, 0.92]) {
+      const p = sagPt([-n * 1.22, -n * 0.86], [n * 1.22, -n * 0.86], n * 0.10, t);
+      beads.push([p[0], p[1] + n * 0.17, n * 0.13, false]);
+    }
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 4; i++) {
+        beads.push([side * n * 1.06, -n * 0.62 + i * n * 0.31, n * 0.12, false]);
+      }
+      beads.push([side * n * 1.30, -n * 1.22, n * 0.12, true]);
+    }
+    beads.forEach(([bx, by, br, red], i) => {
+      const glow = ctx.createRadialGradient(bx, by, 0, bx, by, br * 2.6);
+      glow.addColorStop(0, red ? 'rgba(255,130,90,.7)' : 'rgba(255,214,150,.75)');
+      glow.addColorStop(1, 'rgba(255,182,94,0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath(); ctx.arc(bx, by, br * 2.6, 0, TAU); ctx.fill();
+      ctx.fillStyle = red ? 'rgba(216,84,58,.95)' : 'rgba(255,196,110,.96)';
+      ctx.beginPath(); ctx.ellipse(bx, by, br * 0.78, br, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(90,44,40,.85)';
+      ctx.fillRect(bx - br * 0.42, by - br * 1.16, br * 0.84, br * 0.28);
+      void i;
+    });
+    /* The air between, laid over the whole little gate at once —
+       feathered to nothing at its edge, because a hard oval of
+       haze is a sticker, not distance. */
+    ctx.save();
+    ctx.scale(1, 0.72);
+    const veil = ctx.createRadialGradient(0, 0, 0, 0, 0, n * 2.0);
+    veil.addColorStop(0, haze);
+    veil.addColorStop(0.62, haze.replace(/\.[0-9]+\)$/, '.14)'));
+    veil.addColorStop(1, haze.replace(/\.[0-9]+\)$/, '0)'));
+    ctx.fillStyle = veil;
+    ctx.beginPath(); ctx.arc(0, 0, n * 2.0, 0, TAU); ctx.fill();
+    ctx.restore();
+    ctx.restore();
+  }
+
+  /* The lantern channel on the water below: paired buoy lights
+     running away under the gate, wide and bright where they're
+     near, pinching together and dimming as they go, each with its
+     reflection smeared toward the aeroplane. The pairs line up
+     with the masts now, so the channel reads as the road this
+     gate stands over. */
   for (const [spread, drop, size, alpha] of [
-    [0.30, 0.90, 2.2, 0.55], [0.52, 1.00, 3.0, 0.72],
-    [0.82, 1.09, 4.0, 0.88], [1.22, 1.17, 5.2, 1],
+    [0.34, 0.74, 2.0, 0.5], [0.58, 0.84, 2.8, 0.68],
+    [0.94, 0.95, 3.8, 0.86], [1.44, 1.07, 5.0, 1],
   ]) {
     for (const side of [-1, 1]) {
-      const bx = side * rx * spread, by = ry * drop;
+      const bx = side * R * spread, by = R * drop;
       const br = size * u;
       const refl = ctx.createLinearGradient(0, by, 0, by + br * 6);
       refl.addColorStop(0, `rgba(255,196,116,${0.5 * alpha})`);
@@ -1978,7 +2539,6 @@ function drawRingAhead(ctx, w, h, game, scale = 1) {
       glow.addColorStop(1, 'rgba(255,190,110,0)');
       ctx.fillStyle = glow;
       ctx.beginPath(); ctx.arc(bx, by, br * 3.2, 0, TAU); ctx.fill();
-      // The buoy itself: a dark hull tick with the lantern on its post.
       ctx.fillStyle = 'rgba(24,26,44,.9)';
       ctx.beginPath();
       ctx.ellipse(bx, by + br * 1.5, br * 1.5, br * 0.45, 0, 0, TAU);
@@ -1990,104 +2550,654 @@ function drawRingAhead(ctx, w, h, game, scale = 1) {
     }
   }
 
-  /* Bloom outside the rim only: a ring of warm light, not a disc of
-     it. Stroked ellipses at growing widths do that far better than a
-     radial gradient, which always fills the middle. */
-  ctx.globalCompositeOperation = 'lighter';
-  for (const [lw, a, s] of [[34, 0.10, 1.02], [18, 0.16, 1.0], [8, 0.22, 1.0]]) {
-    ctx.strokeStyle = `rgba(255,186,102,${a})`;
-    ctx.lineWidth = lw * u;
-    ringPath(s); ctx.stroke();
+  /* Dust hugs the crown, where the lanterns actually light the
+     air — along the beam and the strands now, not around a rim. */
+  for (let i = 0; i < 16; i++) {
+    const t = hash2(i, 51, 3);
+    const x = lerp(topFar[0], topNear[0], t) * R
+      + Math.sin(time * 0.6 + i * 2.1) * R * 0.05;
+    const y = -R * (0.88 - hash2(i, 51, 5) * 0.55)
+      + Math.cos(time * 0.5 + i * 1.7) * R * 0.04;
+    const tw = 0.5 + 0.5 * Math.sin(time * 4 + i * 2.7);
+    ctx.fillStyle = `rgba(255,224,170,${0.10 + tw * 0.22})`;
+    const ds = (1 + hash2(i, 51, 7) * 1.6) * u;
+    ctx.fillRect(x - ds / 2, y - ds / 2, ds, ds);
   }
-  /* The mint guide hoop inside the rope — the game's target colour.
-     It's stroked in segments so the line itself can obey distance:
-     fat and bright where the hoop swings toward the pilot, hairline
-     and dim on the far side. A uniform stroke was the single flattest
-     thing in the glass. */
-  ctx.lineCap = 'round';
-  for (let i = 0; i < 48; i++) {
-    const a0 = (i / 48) * TAU, a1 = ((i + 1.15) / 48) * TAU;
-    const [x0, y0, k0] = project(a0, 0.845);
-    const [x1, y1] = project(a1, 0.845);
-    ctx.strokeStyle = `rgba(96,240,216,${0.34 + 0.30 * (k0 - 0.86) / 0.3})`;
-    ctx.lineWidth = 5.5 * u * k0;
-    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
-    ctx.strokeStyle = `rgba(190,255,240,${0.62 + 0.38 * (k0 - 0.86) / 0.3})`;
-    ctx.lineWidth = 1.9 * u * k0;
-    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
-  }
-  ctx.globalCompositeOperation = 'source-over';
 
-  /* The rope the lanterns hang from, sagging a little between them.
-     A dark cord is what gives the ring an edge against bright sky;
-     the warm hairline on top of it is the sun catching the fibres.
-     Like the guide hoop it's stroked span by span, because rope
-     twenty metres nearer the pilot is visibly thicker rope. */
-  const count = 16;
-  const anchors = [];
-  for (let i = 0; i < count; i++) {
-    /* Half-step phase, so there's a gap at the top for the compass and
-       a gap at the bottom for the spinner to point through. */
-    const a = ((i + 0.5) / count) * TAU;
-    anchors.push([...project(a), a, i]);
-  }
-  for (const [style, lw, dy] of [
-    ['rgba(38,30,40,.92)', 3.6, 0],
-    ['rgba(255,206,150,.75)', 1.2, -1.6],
-  ]) {
-    ctx.strokeStyle = style;
-    ctx.lineCap = 'round';
-    anchors.forEach(([x, y, k, a], i) => {
-      const [nx, ny, nk] = anchors[(i + 1) % count];
-      // Sag toward the middle of each span, the way rope under load
-      // does — projected first, then dropped, so the sag shrinks with
-      // distance like everything else on the far side.
-      const [mx, my, mk] = project(a + Math.PI / count, 0.995);
-      ctx.lineWidth = lw * u * (k + nk) / 2;
+  /* A reef the way terrain paints one, at the size this seat sees
+     it: foam, wet rock, the dry top the mast is bolted to, amber
+     broken on the water under the lamps. The glareshield will take
+     the near edge of both, which is correct — the aeroplane is
+     over the channel, not admiring it from the shore. */
+  const reef = (x, y, r, sd) => {
+    const blob = (cx2, cy2, rx2, ry2, k = 1) => {
       ctx.beginPath();
-      ctx.moveTo(x, y + dy);
-      ctx.quadraticCurveTo(mx, my + 6 * u * mk + dy, nx, ny + dy);
+      for (let i = 0; i <= 28; i++) {
+        const a = i / 28 * TAU;
+        const wob = 1 + k * (Math.sin(a * 3 + sd) * 0.13
+          + Math.sin(a * 6 + sd * 2) * 0.07);
+        const px = cx2 + Math.cos(a) * rx2 * wob;
+        const py = cy2 + Math.sin(a) * ry2 * wob - Math.max(0, -Math.sin(a)) * ry2 * 0.5;
+        if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+      }
+      ctx.closePath();
+    };
+    ctx.fillStyle = 'rgba(226,204,172,.80)';
+    blob(x, y + r * 0.16, r * 1.55, r * 0.34, 0.8); ctx.fill();
+    ctx.fillStyle = 'rgba(16,30,44,.9)';
+    blob(x, y + r * 0.10, r * 1.34, r * 0.30, 0.8); ctx.fill();
+    const rock = ctx.createLinearGradient(x - r, y - r, x + r, y + r * 0.3);
+    rock.addColorStop(0, '#2c2c40');
+    rock.addColorStop(0.62, '#453c46');
+    rock.addColorStop(1, '#7a5c48');
+    ctx.fillStyle = rock;
+    blob(x, y, r * 1.12, r * 0.52); ctx.fill();
+    if (close) {
+      ctx.save();
+      blob(x, y, r * 1.12, r * 0.52); ctx.clip();
+      for (let i = 0; i < 7; i++) {
+        const fx = x + (hash2(i, sd * 10 | 0, 3) - 0.5) * r * 1.7;
+        const fy = y - r * 0.45 + hash2(i, sd * 10 | 0, 5) * r * 0.55;
+        ctx.fillStyle = i % 2 ? 'rgba(18,20,38,.42)' : 'rgba(255,196,132,.16)';
+        ctx.beginPath();
+        ctx.moveTo(fx, fy);
+        ctx.lineTo(fx + r * (0.22 + hash2(i, 7, 3) * 0.3), fy + r * 0.10);
+        ctx.lineTo(fx + r * 0.10, fy + r * (0.24 + hash2(i, 7, 5) * 0.2));
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+    }
+    ctx.strokeStyle = 'rgba(255,190,116,.85)';
+    ctx.lineWidth = Math.max(1.2, r * 0.07);
+    ctx.beginPath();
+    ctx.ellipse(x + r * 0.18, y - r * 0.10, r * 0.96, r * 0.5, -0.06, -1.15, 0.35);
+    ctx.stroke();
+    for (let i = 0; i < 9; i++) {
+      const yy = y + r * (0.42 + i * 0.20);
+      const ww = r * (0.9 - i * 0.06) * (0.6 + hash2(i, sd * 7 | 0, 3) * 0.7);
+      ctx.strokeStyle = `rgba(255,176,92,${0.5 - i * 0.045})`;
+      ctx.lineWidth = Math.max(1, (2.4 - i * 0.14) * u);
+      ctx.beginPath();
+      ctx.moveTo(x - ww / 2 + (hash2(i, 31, 5) - 0.5) * r * 0.5, yy);
+      ctx.lineTo(x + ww / 2 + (hash2(i, 31, 5) - 0.5) * r * 0.5, yy);
       ctx.stroke();
-    });
+    }
+  };
+
+  /* One mast, head-on. The splayed legs and braces terrain gives
+     the hero gate read differently from here — the tripod opens
+     toward the pilot, so both legs and the cross-brace between
+     them show, and that spread at the foot is what keeps a
+     vertical timber from reading as a flagpole. Bands in postal
+     red and cream climb it, ladder rungs run up the shaded side,
+     and the keeper's platform sits where the ropes are made fast. */
+  const mast = (top, base, thick, side, keeper) => {
+    const at = (t) => [lerp(base[0], top[0], t), lerp(base[1], top[1], t)];
+    const hip = at(0.26);
+    const spread = R * 0.30;
+    for (const dir of [-1, 1]) {
+      const foot = [base[0] + dir * spread, base[1] + (dir === side ? 5 : -2) * u];
+      line(foot, hip, 'rgba(26,20,32,.96)', thick * 0.68);
+      line([foot[0] + thick * 0.20, foot[1]], [hip[0] + thick * 0.20, hip[1]],
+        'rgba(255,196,130,.55)', thick * 0.20);
+      const mid = [(foot[0] + hip[0]) / 2, (foot[1] + hip[1]) / 2];
+      line(mid, at(0.09), 'rgba(30,24,36,.9)', thick * 0.36);
+      if (close) {
+        line([foot[0] * 0.72 + hip[0] * 0.28, foot[1] * 0.72 + hip[1] * 0.28],
+          at(0.18), 'rgba(30,24,36,.75)', thick * 0.24);
+        ctx.fillStyle = '#332b3a';
+        ctx.beginPath();
+        ctx.ellipse(foot[0], foot[1] + 2 * u, thick * 1.1, thick * 0.48, 0, 0, TAU);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,202,138,.9)';
+        for (const dx of [-0.5, 0.5]) {
+          ctx.beginPath();
+          ctx.arc(foot[0] + dx * thick, foot[1] + u, Math.max(1.2, thick * 0.13), 0, TAU);
+          ctx.fill();
+        }
+      }
+    }
+    /* The cross-brace between the legs, the one piece only this
+       seat can see. */
+    line([base[0] - spread * 0.62, lerp(base[1], hip[1], 0.38)],
+      [base[0] + spread * 0.62, lerp(base[1], hip[1], 0.38)],
+      'rgba(30,24,36,.92)', thick * 0.30);
+
+    const N = 30;
+    for (let i = 0; i < N; i++) {
+      const t0 = i / N, t1 = (i + 1.06) / N;
+      const wdt = thick * (1 - t0 * 0.52);
+      line(at(t0), at(t1), '#241c2c', wdt + 2.6 * u);
+      line(at(t0), at(t1), i % 2 ? '#4c3644' : '#573e46', wdt);
+      /* Sunset down the edge that faces the channel's middle, so
+         the two masts don't wear the same highlight like copies. */
+      line([at(t0)[0] - side * wdt * 0.30, at(t0)[1]],
+        [at(t1)[0] - side * wdt * 0.30, at(t1)[1]],
+        'rgba(255,202,138,.9)', Math.max(1.1 * u, wdt * 0.26));
+      if (close) {
+        line([at(t0)[0] + side * wdt * 0.18, at(t0)[1]],
+          [at(t1)[0] + side * wdt * 0.14, at(t1)[1]],
+          'rgba(28,20,32,.55)', Math.max(0.8, wdt * 0.10));
+        line([at(t0)[0] - side * wdt * 0.02, at(t0)[1]],
+          [at(t1)[0] - side * wdt * 0.06, at(t1)[1]],
+          'rgba(255,214,168,.28)', Math.max(0.8, wdt * 0.08));
+      }
+    }
+    const bandT = R * 0.065 / Math.max(1, Math.hypot(top[0] - base[0], top[1] - base[1]));
+    for (const [t, col] of [[0.30, '#e9d3a4'], [0.40, '#b23a2e'], [0.58, '#e9d3a4'],
+      [0.66, '#b23a2e'], [0.78, '#e9d3a4'], [0.86, '#b23a2e'], [0.95, '#e9d3a4']]) {
+      const wdt = thick * (1 - t * 0.52);
+      line(at(t), at(t + bandT), col, wdt + 1.8 * u);
+      line([at(t)[0] - side * wdt * 0.30, at(t)[1]],
+        [at(t + bandT)[0] - side * wdt * 0.30, at(t + bandT)[1]],
+        'rgba(255,226,178,.85)', Math.max(u, wdt * 0.24));
+    }
+    if (!close) return at;
+    /* Rungs on the outboard side — inboard they'd tangle with the
+       strand — and the platform, deck planks and all. */
+    for (let i = 0; i < 13; i++) {
+      const t = 0.08 + i * 0.062, p = at(t);
+      const wdt = thick * (1 - t * 0.52);
+      line([p[0] + side * wdt * 1.3, p[1]], [p[0] + side * wdt * 0.2, p[1]],
+        'rgba(18,14,28,.92)', Math.max(1.2 * u, thick * 0.16));
+      line([p[0] + side * wdt * 1.3, p[1] - 1.4 * u], [p[0] + side * wdt * 0.2, p[1] - 1.4 * u],
+        'rgba(255,202,138,.4)', Math.max(0.8, thick * 0.07));
+    }
+    const deck = at(0.90), dw = R * 0.36 * side;
+    line([deck[0] - dw * 0.3, at(0.80)[1]], [deck[0] + dw * 0.62, deck[1] + 4 * u],
+      'rgba(26,20,32,.95)', thick * 0.4);
+    ctx.fillStyle = '#2e2233';
+    ctx.beginPath();
+    ctx.moveTo(deck[0] - dw * 0.42, deck[1] + 5 * u);
+    ctx.lineTo(deck[0] + dw * 0.72, deck[1] + u);
+    ctx.lineTo(deck[0] + dw * 0.72, deck[1] + 9 * u);
+    ctx.lineTo(deck[0] - dw * 0.42, deck[1] + 13 * u);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#6b4c3e';
+    ctx.beginPath();
+    ctx.moveTo(deck[0] - dw * 0.42, deck[1] + 5 * u);
+    ctx.lineTo(deck[0] + dw * 0.72, deck[1] + u);
+    ctx.lineTo(deck[0] + dw * 0.60, deck[1] - 3 * u);
+    ctx.lineTo(deck[0] - dw * 0.30, deck[1] + u);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(30,20,30,.7)';
+    ctx.lineWidth = Math.max(0.8, 1.4 * u);
+    for (let i = 1; i < 5; i++) {
+      const t = i / 5;
+      ctx.beginPath();
+      ctx.moveTo(deck[0] + dw * (-0.42 + t * 1.14), deck[1] + (5 - t * 4) * u);
+      ctx.lineTo(deck[0] + dw * (-0.30 + t * 0.90), deck[1] + (1 - t * 4) * u);
+      ctx.stroke();
+    }
+    const railY = deck[1] - R * 0.11;
+    for (const t of [0.55, 0.72]) {
+      line([deck[0] + dw * t, deck[1] + 2 * u], [deck[0] + dw * t, railY],
+        'rgba(26,20,32,.95)', Math.max(1.4, 2.6 * u));
+    }
+    line([deck[0] + dw * 0.40, railY + 3 * u], [deck[0] + dw * 0.74, railY],
+      'rgba(26,20,32,.95)', Math.max(1.4, 2.6 * u));
+    ctx.strokeStyle = 'rgba(226,198,150,.9)';
+    for (let i = 0; i < 3; i++) {
+      ctx.lineWidth = Math.max(1, 2 * u);
+      ctx.beginPath();
+      ctx.ellipse(deck[0] - dw * 0.24, deck[1] + (2 - i * 3) * u,
+        Math.abs(dw) * (0.13 - i * 0.02), Math.abs(dw) * 0.045, 0, 0, TAU);
+      ctx.stroke();
+    }
+    if (keeper) {
+      /* The keeper herself, up where she works, waving the courier
+         through with her taper still lit — the same silhouette the
+         hero camera sees from the side, turned to face the
+         aeroplane she's waving at. */
+      const kx = deck[0] + dw * 0.48, ky = deck[1] + u, kh = R * 0.20;
+      ctx.fillStyle = '#1c1628';
+      ctx.beginPath();
+      ctx.moveTo(kx - kh * 0.16, ky);
+      ctx.quadraticCurveTo(kx - kh * 0.10, ky - kh * 0.55, kx - kh * 0.07, ky - kh * 0.78);
+      ctx.lineTo(kx + kh * 0.10, ky - kh * 0.78);
+      ctx.quadraticCurveTo(kx + kh * 0.14, ky - kh * 0.5, kx + kh * 0.17, ky);
+      ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.arc(kx + kh * 0.02, ky - kh * 0.88, kh * 0.11, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#b23a2e';
+      ctx.beginPath();
+      ctx.moveTo(kx, ky - kh * 0.80);
+      ctx.quadraticCurveTo(kx - kh * 0.3, ky - kh * 0.86 + Math.sin(time * 3.1) * kh * 0.05,
+        kx - kh * 0.46, ky - kh * 0.72 + Math.sin(time * 3.7) * kh * 0.08);
+      ctx.quadraticCurveTo(kx - kh * 0.24, ky - kh * 0.70, kx, ky - kh * 0.72);
+      ctx.closePath(); ctx.fill();
+      const wave = Math.sin(time * 4.4) * 0.35;
+      ctx.strokeStyle = '#1c1628';
+      ctx.lineWidth = Math.max(1.6, kh * 0.09);
+      ctx.beginPath();
+      ctx.moveTo(kx - kh * 0.04, ky - kh * 0.74);
+      ctx.quadraticCurveTo(kx - kh * 0.26, ky - kh * 0.92,
+        kx - kh * (0.30 + wave * 0.1), ky - kh * (1.08 + wave * 0.08));
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(kx + kh * 0.08, ky - kh * 0.72);
+      ctx.lineTo(kx + kh * 0.30, ky - kh * 0.58);
+      ctx.stroke();
+      const fl = ctx.createRadialGradient(kx + kh * 0.34, ky - kh * 0.66, 0,
+        kx + kh * 0.34, ky - kh * 0.66, kh * 0.4);
+      fl.addColorStop(0, 'rgba(255,214,140,.95)');
+      fl.addColorStop(0.4, 'rgba(255,170,80,.5)');
+      fl.addColorStop(1, 'rgba(255,170,80,0)');
+      ctx.fillStyle = fl;
+      ctx.beginPath(); ctx.arc(kx + kh * 0.34, ky - kh * 0.66, kh * 0.4, 0, TAU); ctx.fill();
+    }
+    return at;
+  };
+
+  /* Guy ropes out to their buoys, both sides — from the seat they
+     rake away toward the posts and do the framing the hoop's
+     catenaries used to fake. */
+  const guy = (top, base, side) => {
+    const anchor = [base[0] + side * R * 0.94, base[1] + R * 0.02];
+    rope([top[0], top[1] + R * 0.14], anchor, R * 0.08, 1.6);
+    const p = sagPt([top[0], top[1] + R * 0.14], anchor, R * 0.08, 0.55);
+    const fs = R * 0.115;
+    ctx.fillStyle = side < 0 ? '#c95f4c' : '#2fae9f';
+    ctx.beginPath();
+    ctx.moveTo(p[0], p[1]);
+    ctx.lineTo(p[0] + side * fs * 1.5, p[1] + fs * 0.3 + Math.sin(time * 3.4 + side) * fs * 0.16);
+    ctx.lineTo(p[0], p[1] + fs * 0.85);
+    ctx.closePath(); ctx.fill();
+    const br = R * 0.11;
+    ctx.fillStyle = 'rgba(226,204,172,.8)';
+    ctx.beginPath(); ctx.ellipse(anchor[0], anchor[1] + br * 0.5, br * 1.7, br * 0.42, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#e9d3a4';
+    ctx.beginPath(); ctx.ellipse(anchor[0], anchor[1], br * 1.05, br * 0.78, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#b23a2e';
+    ctx.beginPath(); ctx.ellipse(anchor[0], anchor[1] - br * 0.34, br * 0.92, br * 0.5, 0, Math.PI, TAU); ctx.fill();
+    ctx.fillRect(anchor[0] - br * 1.05, anchor[1] - br * 0.10, br * 2.1, br * 0.3);
+    line([anchor[0], anchor[1] - br * 0.8], [anchor[0], anchor[1] - br * 1.7],
+      'rgba(26,20,32,.95)', Math.max(1.2, 2.4 * u));
+    paperLantern(ctx, anchor[0], anchor[1] - br * 1.95, R * 0.058, time + side * 2.2, u, side < 0 ? 5 : 13);
+  };
+
+  const tF = P(topFar), tN = P(topNear), bF = P(baseFar), bN = P(baseNear);
+  guy(tF, bF, -1);
+  guy(tN, bN, 1);
+  reef(bF[0], bF[1] + 4 * u, R * 0.38, 1.7);
+  reef(bN[0], bN[1] + 5 * u, R * 0.42, 4.3);
+  if (close) {
+    /* Spare paper crated at the far foot, one lid off, and the
+       keeper's hut on the near reef — one lit window, a red roof.
+       The shield takes their feet; what's left is exactly the
+       evidence that somebody tends this gate. */
+    const bx = bF[0] - R * 0.34, by = bF[1] + R * 0.04;
+    for (const [ox, oy, w2] of [[0, 0, 0.20], [-0.17, 0.03, 0.17], [-0.05, -0.11, 0.16]]) {
+      const x = bx + ox * R, y = by + oy * R, cw = w2 * R, ch = cw * 0.62;
+      ctx.fillStyle = '#3a2c3e'; ctx.fillRect(x - cw / 2, y - ch, cw, ch);
+      ctx.fillStyle = '#57433c'; ctx.fillRect(x - cw / 2, y - ch, cw * 0.66, ch);
+      ctx.strokeStyle = 'rgba(22,16,30,.9)'; ctx.lineWidth = Math.max(1, 1.8 * u);
+      ctx.strokeRect(x - cw / 2, y - ch, cw, ch);
+      ctx.beginPath();
+      ctx.moveTo(x - cw / 2, y - ch * 0.5); ctx.lineTo(x + cw / 2, y - ch * 0.5);
+      ctx.moveTo(x - cw / 6, y - ch); ctx.lineTo(x - cw / 6, y);
+      ctx.moveTo(x + cw / 6, y - ch); ctx.lineTo(x + cw / 6, y);
+      ctx.stroke();
+    }
+    paperLantern(ctx, bx - R * 0.05, by - R * 0.20, R * 0.072, time + 4.1, u, 2);
+    const hx = bN[0] + R * 0.58, hy = bN[1] + 6 * u;
+    const hw = R * 0.42, hh = R * 0.25;
+    ctx.fillStyle = '#241e34';
+    ctx.fillRect(hx - hw / 2, hy - hh, hw, hh);
+    ctx.fillStyle = '#3a2c3e';
+    ctx.fillRect(hx - hw / 2, hy - hh, hw * 0.62, hh);
+    ctx.strokeStyle = 'rgba(18,14,30,.7)';
+    ctx.lineWidth = Math.max(0.8, 1.4 * u);
+    for (let i = 1; i < 6; i++) {
+      ctx.beginPath();
+      ctx.moveTo(hx - hw / 2 + i / 6 * hw, hy - hh);
+      ctx.lineTo(hx - hw / 2 + i / 6 * hw, hy);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#8c2f28';
+    ctx.beginPath();
+    ctx.moveTo(hx - hw * 0.62, hy - hh);
+    ctx.lineTo(hx - hw * 0.06, hy - hh * 1.52);
+    ctx.lineTo(hx + hw * 0.62, hy - hh);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,190,116,.8)';
+    ctx.lineWidth = Math.max(1.2, 2.2 * u);
+    ctx.beginPath();
+    ctx.moveTo(hx - hw * 0.06, hy - hh * 1.52);
+    ctx.lineTo(hx + hw * 0.62, hy - hh); ctx.stroke();
+    const win = ctx.createRadialGradient(hx, hy - hh * 0.5, 0, hx, hy - hh * 0.5, hw * 0.7);
+    win.addColorStop(0, 'rgba(255,190,100,.55)');
+    win.addColorStop(1, 'rgba(255,190,100,0)');
+    ctx.fillStyle = win;
+    ctx.beginPath(); ctx.arc(hx, hy - hh * 0.5, hw * 0.7, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#ffcf82';
+    ctx.fillRect(hx - hw * 0.30, hy - hh * 0.74, hw * 0.26, hh * 0.44);
+    ctx.strokeStyle = 'rgba(40,24,30,.95)';
+    ctx.lineWidth = Math.max(1, 1.8 * u);
+    ctx.strokeRect(hx - hw * 0.30, hy - hh * 0.74, hw * 0.26, hh * 0.44);
+    ctx.beginPath();
+    ctx.moveTo(hx - hw * 0.17, hy - hh * 0.74); ctx.lineTo(hx - hw * 0.17, hy - hh * 0.30);
+    ctx.moveTo(hx - hw * 0.30, hy - hh * 0.52); ctx.lineTo(hx - hw * 0.04, hy - hh * 0.52);
+    ctx.stroke();
+    ctx.fillStyle = '#1d1728';
+    ctx.fillRect(hx + hw * 0.12, hy - hh * 0.82, hw * 0.22, hh * 0.82);
+    paperLantern(ctx, hx + hw * 0.46, hy - hh * 0.86, R * 0.068, time + 1.3, u, 7);
+  }
+  mast(tF, bF, R * (0.125 - G.near * 0.012), -1, false);
+  mast(tN, bN, R * (0.14 + G.near * 0.012), 1, true);
+
+  /* The beam. One great red timber across the heads, ends swept
+     up and capped in cream — head-on it's the whole silhouette,
+     the thing that says "gate" before a single lantern registers,
+     so it keeps terrain's full weight and its sunset top edge. */
+  const a = P(beamA), b = P(beamB);
+  const thickB = R * 0.135;
+  const beamPt = (t) => [lerp(a[0], b[0], t),
+    lerp(a[1], b[1], t) + Math.sin(t * Math.PI) * R * 0.05
+    - Math.pow(Math.abs(t - 0.5) * 2, 3) * R * 0.07];
+  for (const [style, wd, dy] of [
+    ['rgba(22,14,34,.97)', thickB + 5 * u, 2.5 * u],
+    ['#5e1f28', thickB, thickB * 0.16],
+    ['#a8322a', thickB * 0.82, -thickB * 0.06],
+    ['#c94a34', thickB * 0.46, -thickB * 0.24],
+    ['rgba(255,214,156,.95)', Math.max(1.6 * u, thickB * 0.14), -thickB * 0.44],
+  ]) {
+    ctx.strokeStyle = style; ctx.lineWidth = wd; ctx.lineCap = 'butt';
+    ctx.beginPath();
+    for (let i = 0; i <= 28; i++) {
+      const p = beamPt(i / 28);
+      if (i) ctx.lineTo(p[0], p[1] + dy); else ctx.moveTo(p[0], p[1] + dy);
+    }
+    ctx.stroke();
+  }
+  ctx.lineCap = 'round';
+  if (close) {
+    for (const [dy, style, wd] of [[thickB * 0.10, 'rgba(70,20,26,.55)', 2],
+      [thickB * 0.30, 'rgba(70,20,26,.4)', 1.6], [-thickB * 0.02, 'rgba(255,190,140,.35)', 1.6]]) {
+      ctx.strokeStyle = style; ctx.lineWidth = wd * u;
+      ctx.beginPath();
+      for (let i = 0; i <= 28; i++) {
+        const p = beamPt(i / 28);
+        const wob = Math.sin(i * 1.7 + dy) * 1.2 * u;
+        if (i) ctx.lineTo(p[0], p[1] + dy + wob); else ctx.moveTo(p[0], p[1] + dy + wob);
+      }
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(56,16,24,.8)';
+    ctx.lineWidth = Math.max(1.2, 2.4 * u);
+    for (const t of [0.30, 0.55, 0.79]) {
+      const p = beamPt(t);
+      ctx.beginPath();
+      ctx.moveTo(p[0] - 3 * u, p[1] - thickB * 0.42);
+      ctx.lineTo(p[0] + 3 * u, p[1] + thickB * 0.42);
+      ctx.stroke();
+    }
+  }
+  for (const t of [0, 1]) {
+    const p = beamPt(t);
+    ctx.fillStyle = '#e9d3a4';
+    ctx.beginPath();
+    ctx.ellipse(p[0], p[1], thickB * 0.22, thickB * 0.58, t ? -0.12 : 0.12, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(46,20,28,.95)';
+    ctx.lineWidth = Math.max(1.2, 2 * u); ctx.stroke();
+    if (close) {
+      ctx.strokeStyle = 'rgba(150,104,66,.7)';
+      ctx.lineWidth = Math.max(0.8, 1.4 * u);
+      for (const k of [0.45, 0.75]) {
+        ctx.beginPath();
+        ctx.ellipse(p[0], p[1], thickB * 0.22 * k, thickB * 0.58 * k, t ? -0.12 : 0.12, 0, TAU);
+        ctx.stroke();
+      }
+    }
+  }
+  /* Iron straps where beam meets mast, bolts and all, and the
+     hangers that make the lantern rope's sag somebody's decision. */
+  for (const top of [tF, tN]) {
+    ctx.fillStyle = '#241c2c';
+    ctx.fillRect(top[0] - R * 0.105, top[1] - R * 0.175, R * 0.21, R * 0.27);
+    ctx.fillStyle = 'rgba(255,202,138,.9)';
+    for (const dy of [0.055, 0.16]) {
+      for (const dx of [-0.052, 0.052]) {
+        ctx.beginPath();
+        ctx.arc(top[0] + R * dx, top[1] - R * 0.175 + R * dy,
+          Math.max(1.4, R * 0.023), 0, TAU);
+        ctx.fill();
+      }
+    }
+  }
+  for (const t of [0.22, 0.5, 0.78]) {
+    const p = beamPt(0.10 + t * 0.80);
+    line([p[0], p[1] + thickB * 0.4], [p[0], p[1] + R * 0.20],
+      'rgba(30,22,30,.95)', Math.max(1.4, 2.8 * u));
   }
 
-  /* Short drop cords and the lanterns themselves, far side first so
-     the near lanterns overlap the way objects at different distances
-     should. Size, cord length and sway all carry the perspective
-     scale, and the far lanterns give up a little contrast to the air
-     in between. The size spread across the hoop is roughly 1.3:1 —
-     enough that a still frame says "closing on it" without the ring
-     turning into a novelty fisheye. */
-  [...anchors].sort((p, q) => p[2] - q[2]).forEach(([x, y, k, a, i]) => {
-    const sway = Math.sin(time * 1.1 + i * 1.37) * 3 * u * k;
-    const drop = (7 + hash2(i, 43, 5) * 6) * u * k;
-    const lx = x + sway, ly = y + drop;
-    ctx.strokeStyle = 'rgba(38,30,40,.85)';
-    ctx.lineWidth = 1.4 * u * k;
-    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(lx, ly - 12 * u * k); ctx.stroke();
-    /* No two the same size, either: these were hung by different hands
-       in different villages, and a ring of identical lanterns at
-       identical intervals is a loading spinner. The variation is
-       tighter than it was, though — at the old spread a big far
-       lantern could outgrow a small near one and cancel the very
-       perspective the projection just bought. */
-    const own = 0.93 + hash2(i, 43, 9) * 0.15;
-    ctx.save();
-    ctx.globalAlpha = clamp(0.86 + (k - 0.88) * 0.55, 0.86, 1);
-    paperLantern(ctx, lx, ly, h * 0.0355 * k * own, time + i * 1.37, u * k, i);
-    ctx.restore();
-    void a;
+  /* Two ropes between the heads: bunting above, paper below, the
+     banner at the low rope's crown where the sag puts it. */
+  const headFar = [tF[0], tF[1] - R * 0.02];
+  const headNear = [tN[0], tN[1] - R * 0.02];
+  rope(headFar, headNear, R * 0.06, 2.0);
+  const flagCols = ['#c95f4c', '#2fae9f', '#e8bd63', '#a34e6e', '#6883c4', '#e88a5a'];
+  for (let i = 0; i < 13; i++) {
+    const t = 0.035 + i * 0.074;
+    const p = sagPt(headFar, headNear, R * 0.06, t);
+    const q = sagPt(headFar, headNear, R * 0.06, t + 0.048);
+    const fs = R * 0.115 * (0.85 + hash2(i, 59, 3) * 0.3);
+    const flutter = Math.sin(time * 4.2 + i * 1.8) * fs * 0.22;
+    ctx.fillStyle = flagCols[i % flagCols.length];
+    ctx.beginPath();
+    ctx.moveTo(p[0], p[1]);
+    ctx.lineTo(q[0], q[1]);
+    ctx.lineTo((p[0] + q[0]) / 2 + flutter, (p[1] + q[1]) / 2 + fs);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(10,16,36,.30)';
+    ctx.beginPath();
+    ctx.moveTo((p[0] + q[0]) / 2, (p[1] + q[1]) / 2);
+    ctx.lineTo(q[0], q[1]);
+    ctx.lineTo((p[0] + q[0]) / 2 + flutter, (p[1] + q[1]) / 2 + fs);
+    ctx.closePath(); ctx.fill();
+  }
+  const lowFar = [tF[0] + R * 0.05, tF[1] + R * 0.08];
+  const lowNear = [tN[0] - R * 0.05, tN[1] + R * 0.08];
+  rope(lowFar, lowNear, R * 0.09, 2.6);
+  for (const p of [headFar, lowFar, headNear, lowNear]) {
+    ctx.strokeStyle = 'rgba(226,198,150,.95)';
+    ctx.lineWidth = Math.max(1.4, 2.8 * u);
+    for (let i = -1; i <= 1; i++) {
+      ctx.beginPath();
+      ctx.moveTo(p[0] - R * 0.085, p[1] + i * 4.5 * u);
+      ctx.lineTo(p[0] + R * 0.085, p[1] + i * 4.5 * u + 2 * u);
+      ctx.stroke();
+    }
+  }
+
+  /* The strands, hung inside the masts on their own cords. Four a
+     side and no more, terrain's rule kept: they stop a third of
+     the way down the opening, because a gate is lit where the
+     aeroplane passes and the masts below are carpentry, not a
+     circle waiting to be closed. The lamps are this file's own
+     paperLantern — varied paper, motifs, one burning low — so
+     the seat keeps the close-up lanterns it always had. */
+  const strand = (top, inward, rBase, sd) => {
+    const x = top[0] + inward * R * 0.20;
+    const y0 = top[1] + R * 0.16, y1 = R * 0.28;
+    ctx.strokeStyle = 'rgba(24,18,30,.94)';
+    ctx.lineWidth = Math.max(1.6, 3.2 * u);
+    ctx.beginPath(); ctx.moveTo(top[0], top[1] + R * 0.08);
+    ctx.quadraticCurveTo(x + inward * R * 0.05, (y0 + y1) / 2, x, y1);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,216,160,.6)';
+    ctx.lineWidth = Math.max(0.8, 1.3 * u);
+    ctx.beginPath(); ctx.moveTo(top[0] + 1.6 * u, top[1] + R * 0.08);
+    ctx.quadraticCurveTo(x + inward * R * 0.05 + 1.6 * u, (y0 + y1) / 2, x + 1.6 * u, y1);
+    ctx.stroke();
+    for (let i = 0; i < 4; i++) {
+      const t = i / 3;
+      const sway = Math.sin(time * 1.3 + sd + i * 1.9) * R * 0.03 * (0.4 + t);
+      const lx = x + sway + inward * R * 0.05 * Math.sin(t * Math.PI);
+      const ly = y0 + R * 0.14 + (y1 - y0 - R * 0.14) * t;
+      const r = rBase * (0.94 + hash2(i, sd * 13, 3) * 0.14);
+      line([lx - sway, ly - r * 1.4], [lx, ly - r * 1.05],
+        'rgba(30,22,30,.95)', Math.max(1.2, 2.2 * u));
+      paperLantern(ctx, lx, ly, r, time + sd + i * 1.37, u, sd * 3 + i + 1);
+    }
+  };
+  strand(tF, 1, R * 0.115, 2);
+  strand(tN, -1, R * 0.135, 5);
+
+  /* The crown: six big lanterns flanking the banner, the cruise
+     gate's count, because the cameras have to agree about how
+     many lamps the village hung. */
+  [0.070, 0.175, 0.275, 0.725, 0.825, 0.930].forEach((t, i) => {
+    const p = sagPt(lowFar, lowNear, R * 0.09, t);
+    const r = R * (0.118 + t * 0.022) * (0.95 + hash2(t * 100 | 0, 61, 3) * 0.12);
+    const drop = R * 0.04 + r * 0.95;
+    const sway = Math.sin(time * 1.5 + t * 17) * R * 0.03;
+    line(p, [p[0] + sway, p[1] + drop - r * 1.05], 'rgba(30,22,30,.95)',
+      Math.max(1.2, 2.4 * u));
+    paperLantern(ctx, p[0] + sway, p[1] + drop, r, time + i * 1.9, u, [0, 3, 7, 9, 12, 14][i]);
   });
 
-  /* One wisp of cloud crossing in front of the ring's lower left,
-     translucent enough to veil two lanterns without putting them out.
-     Air in front of the subject is the cheapest depth cue there is,
-     and it's the one the ring was missing — everything else in the
-     glass sat politely behind it. */
-  ctx.globalAlpha = 0.5;
-  cloudBank(ctx, -rx * 0.86 + Math.sin(time * 0.11) * 8 * u, ry * 0.88,
-    rx * 0.42, ry * 0.13, 0.62, scene === 'dusk', 71);
-  ctx.globalAlpha = 1;
+  /* The postal banner at the crown, dead centre in the glass.
+     This is the aiming mark the mint hoop used to be, and it earns
+     the job honestly: the one saturated rectangle in the sky, a
+     cream envelope with its stamp and wax seal, bellied by the
+     same wind that moves the bunting. The pilot flies at the mail. */
+  {
+    const a2 = sagPt(lowFar, lowNear, R * 0.09, 0.345);
+    const b2 = sagPt(lowFar, lowNear, R * 0.09, 0.635);
+    const bw = b2[0] - a2[0], bh = R * 0.36;
+    const belly = Math.sin(time * 2.2) * R * 0.025;
+    const pt2 = (t, v) => [a2[0] + bw * t,
+      a2[1] + (b2[1] - a2[1]) * t + Math.sin(t * Math.PI) * R * 0.02
+      + v * bh + Math.sin(t * Math.PI) * v * (R * 0.035 + belly)];
+    const clothPath = (dx = 0, dy = 0) => {
+      ctx.beginPath();
+      for (let i = 0; i <= 12; i++) { const p = pt2(i / 12, 0); if (i) ctx.lineTo(p[0] + dx, p[1] + dy); else ctx.moveTo(p[0] + dx, p[1] + dy); }
+      for (let i = 12; i >= 0; i--) { const p = pt2(i / 12, 1); ctx.lineTo(p[0] + dx, p[1] + dy); }
+      ctx.closePath();
+    };
+    ctx.fillStyle = 'rgba(20,14,40,.55)';
+    clothPath(5 * u, 7 * u); ctx.fill();
+    const cloth = ctx.createLinearGradient(a2[0], a2[1], b2[0], a2[1] + bh);
+    cloth.addColorStop(0, '#7e2230');
+    cloth.addColorStop(0.5, '#b23a2e');
+    cloth.addColorStop(1, '#d05438');
+    ctx.fillStyle = cloth;
+    clothPath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(46,16,24,.95)';
+    ctx.lineWidth = Math.max(1.4, 2.8 * u);
+    ctx.stroke();
+    for (let i = 1; i < 6; i++) {
+      const t = i / 6;
+      ctx.strokeStyle = i % 2 ? 'rgba(70,14,22,.45)' : 'rgba(255,170,120,.35)';
+      ctx.lineWidth = Math.max(2, R * 0.045);
+      ctx.beginPath();
+      for (let j = 0; j <= 6; j++) { const p = pt2(t, j / 6); if (j) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); }
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#f0dcb0';
+    ctx.lineWidth = Math.max(1.4, 3.2 * u);
+    ctx.beginPath();
+    for (let i = 0; i <= 12; i++) { const p = pt2(0.05 + i / 12 * 0.9, 0.10); if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); }
+    for (let i = 12; i >= 0; i--) { const p = pt2(0.05 + i / 12 * 0.9, 0.90); ctx.lineTo(p[0], p[1]); }
+    ctx.closePath(); ctx.stroke();
+    const c = pt2(0.5, 0.5), ew = bw * 0.48, eh = bh * 0.50;
+    ctx.save();
+    ctx.translate(c[0], c[1]);
+    ctx.rotate(Math.atan2(b2[1] - a2[1], bw) * 0.7);
+    ctx.fillStyle = 'rgba(40,14,24,.5)';
+    ctx.fillRect(-ew / 2 + 3 * u, -eh / 2 + 4 * u, ew, eh);
+    ctx.fillStyle = '#f6e7c4';
+    ctx.fillRect(-ew / 2, -eh / 2, ew, eh);
+    ctx.strokeStyle = 'rgba(90,52,36,.95)';
+    ctx.lineWidth = Math.max(1.2, 2.4 * u);
+    ctx.strokeRect(-ew / 2, -eh / 2, ew, eh);
+    ctx.beginPath();
+    ctx.moveTo(-ew / 2, -eh / 2); ctx.lineTo(0, eh * 0.12); ctx.lineTo(ew / 2, -eh / 2);
+    ctx.moveTo(-ew / 2, eh / 2); ctx.lineTo(-ew * 0.12, 0);
+    ctx.moveTo(ew / 2, eh / 2); ctx.lineTo(ew * 0.12, 0);
+    ctx.stroke();
+    if (close) {
+      const sw = ew * 0.17, sh = eh * 0.30;
+      ctx.fillStyle = '#fff6e0';
+      ctx.fillRect(ew / 2 - sw - 3 * u, -eh / 2 + 3 * u, sw, sh);
+      ctx.fillStyle = '#2f8a80';
+      ctx.fillRect(ew / 2 - sw - u, -eh / 2 + 5 * u, sw - 4 * u, sh - 4 * u);
+      ctx.fillStyle = '#ffcb72';
+      ctx.beginPath();
+      ctx.ellipse(ew / 2 - sw / 2 - 3 * u, -eh / 2 + 3 * u + sh / 2,
+        sw * 0.20, sh * 0.28, 0, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(60,50,70,.55)';
+      ctx.lineWidth = Math.max(1, 1.6 * u);
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath();
+        for (let j = 0; j <= 12; j++) {
+          const x = ew * 0.10 + j / 12 * ew * 0.36;
+          const y = -eh * 0.34 + i * eh * 0.13 + Math.sin(j * 1.9) * 2 * u;
+          if (j) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+        }
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(90,64,52,.6)';
+      for (let i = 0; i < 2; i++) {
+        ctx.beginPath();
+        ctx.moveTo(-ew * 0.36, eh * (0.22 + i * 0.16));
+        ctx.lineTo(-ew * (0.06 + i * 0.08), eh * (0.22 + i * 0.16));
+        ctx.stroke();
+      }
+    }
+    ctx.fillStyle = '#b23a2e';
+    ctx.beginPath(); ctx.arc(0, eh * 0.10, Math.max(2.4, eh * 0.17), 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(255,200,140,.9)';
+    ctx.beginPath(); ctx.arc(-eh * 0.05, eh * 0.04, Math.max(1, eh * 0.06), 0, TAU); ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = '#e8bd63';
+    ctx.lineWidth = Math.max(1.2, 2.6 * u);
+    for (let i = 0; i <= 16; i++) {
+      const p = pt2(i / 16, 1);
+      ctx.beginPath(); ctx.moveTo(p[0], p[1]);
+      ctx.lineTo(p[0] + Math.sin(time * 3 + i) * 2.4 * u, p[1] + R * 0.085);
+      ctx.stroke();
+    }
+    for (const t of [0.02, 0.5, 0.98]) {
+      line(sagPt(lowFar, lowNear, R * 0.09, 0.345 + t * 0.29), pt2(t, 0),
+        'rgba(226,198,150,.95)', Math.max(1.2, 2.4 * u));
+    }
+  }
+
+  /* Red beacons on the finials, so both heads read at any size,
+     and a pennant off each mast for the wind — streaming the same
+     way, because it's the same wind. */
+  for (const [top, r, i, dy] of [[tF, R * 0.115, 5, 0.10], [tN, R * 0.135, 13, 0.11]]) {
+    line([top[0], top[1] + R * 0.06], [top[0], top[1] - R * 0.10],
+      'rgba(26,20,32,.96)', Math.max(2, 4.4 * u));
+    paperLantern(ctx, top[0], top[1] - R * dy - r * 0.85, r, time + i, u, i);
+  }
+  for (const [top, col] of [[tF, '#2fae9f'], [tN, '#c94a3f']]) {
+    const p = [top[0], top[1] + R * 0.04];
+    const fs = R * 0.32;
+    const wave = Math.sin(time * 5.2 + p[0]) * fs * 0.10;
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(p[0], p[1]);
+    ctx.quadraticCurveTo(p[0] + fs * 0.55, p[1] - fs * 0.10 + wave,
+      p[0] + fs, p[1] + fs * 0.10 + wave * 1.6);
+    ctx.quadraticCurveTo(p[0] + fs * 0.55, p[1] + fs * 0.22 + wave,
+      p[0], p[1] + fs * 0.30);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#f0dcb0';
+    ctx.beginPath(); ctx.arc(p[0] + fs * 0.20, p[1] + fs * 0.13 + wave * 0.3,
+      Math.max(1.6, fs * 0.09), 0, TAU); ctx.fill();
+  }
+
+  /* One wisp of cloud crossing in front of the far reef,
+     translucent enough to veil the crates without putting the
+     strand out. Air in front of the subject is still the cheapest
+     depth cue there is. */
+  ctx.globalAlpha *= 0.5;
+  cloudBank(ctx, -R * 1.15 + Math.sin(time * 0.11) * 8 * u, R * 0.82,
+    R * 0.52, R * 0.14, 0.62, night, 71);
   ctx.restore();
 }
 
@@ -2901,9 +4011,9 @@ function drawGlass(ctx, w, h, game) {
   ctx.clip();
 
   const tint = ctx.createLinearGradient(0, 0, 0, h * 0.62);
-  tint.addColorStop(0, 'rgba(140,190,220,.04)');
-  tint.addColorStop(0.7, 'rgba(120,170,200,.015)');
-  tint.addColorStop(1, 'rgba(90,130,170,.08)');
+  tint.addColorStop(0, 'rgba(220,190,170,.03)');
+  tint.addColorStop(0.7, 'rgba(200,170,160,.012)');
+  tint.addColorStop(1, 'rgba(160,140,150,.06)');
   ctx.fillStyle = tint;
   ctx.fillRect(0, 0, w, h * 0.63);
 
@@ -3026,8 +4136,8 @@ function drawGlass(ctx, w, h, game) {
     ctx.translate(x, y + h * 0.010);
     ctx.scale(1, 0.30);
     const m = ctx.createRadialGradient(0, 0, 0, 0, 0, 17 * u);
-    m.addColorStop(0, `rgba(120,240,210,${night ? 0.20 : 0.14})`);
-    m.addColorStop(1, 'rgba(120,240,210,0)');
+    m.addColorStop(0, `rgba(214,178,106,${night ? 0.16 : 0.12})`);
+    m.addColorStop(1, 'rgba(214,178,106,0)');
     ctx.fillStyle = m;
     ctx.beginPath(); ctx.arc(0, 0, 17 * u, 0, TAU); ctx.fill();
     ctx.restore();
@@ -3036,7 +4146,7 @@ function drawGlass(ctx, w, h, game) {
   /* Dust and scratches. The specks brighten toward the sun side
      because that's where the light finds them, and a few hairlines
      arc near the seals where wipers and gloves have been. */
-  for (let i = 0; i < 64; i++) {
+  for (let i = 0; i < 20; i++) {   // v64: dust is a hint, not static over the strip
     const x = hash2(i, 149, 3) * w;
     const y = hash2(i, 149, 7) * h * 0.58;
     const sunK = 0.25 + (x / w) * 0.75;
@@ -3074,9 +4184,9 @@ function drawFrame(ctx, w, h, plane) {
   const { u } = layout(w, h);
   const trim = (x0, x1, warm) => {
     const g = ctx.createLinearGradient(x0, 0, x1, 0);
-    g.addColorStop(0, '#3a4069');
-    g.addColorStop(0.5, warm ? '#7d6270' : '#545b85');
-    g.addColorStop(1, '#2c3257');   // v49: plum leather in evening light, not silhouette
+    g.addColorStop(0, '#2e3352');
+    g.addColorStop(0.5, warm ? '#66505a' : '#414664');
+    g.addColorStop(1, '#232840');   // v64: handbook navy cloth, sunset only on the lit side
     return g;
   };
 
@@ -3172,9 +4282,9 @@ function drawFrame(ctx, w, h, plane) {
      half the depth it was, which is sky the ring can use. */
   ctx.save();
   const roof = ctx.createLinearGradient(0, 0, 0, h * 0.08);
-  roof.addColorStop(0, '#202544');
-  roof.addColorStop(0.7, '#3a4064');
-  roof.addColorStop(1, '#584c6a');
+  roof.addColorStop(0, '#1c2240');
+  roof.addColorStop(0.7, '#2d3250');
+  roof.addColorStop(1, '#47405a');
   ctx.fillStyle = roof;
   ctx.beginPath();
   ctx.moveTo(0, 0);
@@ -3287,9 +4397,9 @@ function drawPanel(ctx, w, h, game) {
   ctx.shadowColor = 'rgba(4,6,16,.7)';
   ctx.shadowBlur = 18; ctx.shadowOffsetY = 8;
   const leather = ctx.createLinearGradient(0, shieldY, 0, lipY + h * 0.03);
-  leather.addColorStop(0, '#6b5058');
-  leather.addColorStop(0.4, '#4a3a48');
-  leather.addColorStop(1, '#2a2338');
+  leather.addColorStop(0, '#5d4742');
+  leather.addColorStop(0.4, '#40323c');
+  leather.addColorStop(1, '#282234');
   shelfPath();
   ctx.fillStyle = leather; ctx.fill();
   ctx.restore();
@@ -3299,7 +4409,7 @@ function drawPanel(ctx, w, h, game) {
   shelfPath(); ctx.clip();
   // Sunset pooling on the right half of the shelf.
   const pool = ctx.createRadialGradient(w * 0.74, shieldY, 8, w * 0.74, shieldY, w * 0.28);
-  pool.addColorStop(0, 'rgba(255,178,102,.55)');
+  pool.addColorStop(0, 'rgba(255,178,102,.38)');
   pool.addColorStop(0.6, 'rgba(255,164,94,.18)');
   pool.addColorStop(1, 'rgba(255,164,94,0)');
   ctx.fillStyle = pool;
@@ -3309,7 +4419,7 @@ function drawPanel(ctx, w, h, game) {
   for (const [style, width, dy, dash] of [
     ['#8a2f3e', 5, 0, null],
     ['rgba(255,196,146,.9)', 1.8, -2.5, null],
-    ['rgba(247,225,190,.85)', 1.6, -8, [6, 5]],
+    ['rgba(247,225,190,.45)', 1.6, -8, [6, 5]],
   ]) {
     ctx.save();
     ctx.strokeStyle = style; ctx.lineWidth = width; ctx.lineCap = 'round';
@@ -3335,17 +4445,17 @@ function drawPanel(ctx, w, h, game) {
     ctx.closePath();
   };
   const face = ctx.createLinearGradient(0, lipY, 0, h);
-  face.addColorStop(0, '#454d74');
-  face.addColorStop(0.55, '#353c5e');
-  face.addColorStop(0.86, '#2e2844');
-  face.addColorStop(1, '#221b32');   // v49: furniture you can see at tile size
+  face.addColorStop(0, '#333a5c');
+  face.addColorStop(0.55, '#2a3050');
+  face.addColorStop(0.86, '#262740');
+  face.addColorStop(1, '#1f1f33');   // v64: the handbook cover's navy, warmed by the lamps
   facePath();
   ctx.fillStyle = face; ctx.fill();
   ctx.save();
   facePath(); ctx.clip();
   // Warm wash from the instrument lights and the sun side.
   const wash = ctx.createRadialGradient(cx, gaugeY, 20, cx, gaugeY, w * 0.42);
-  wash.addColorStop(0, 'rgba(255,192,118,.28)');
+  wash.addColorStop(0, 'rgba(255,192,118,.10)');
   wash.addColorStop(1, 'rgba(255,192,118,0)');
   ctx.fillStyle = wash;
   ctx.fillRect(w * 0.13, lipY, w * 0.74, h - lipY);
@@ -3376,20 +4486,16 @@ function drawPanel(ctx, w, h, game) {
      away and the cream cards, lit warm, become the brightest objects
      in the lower half of the frame, which is what a night cockpit
      actually looks like and what the 256 tile needs. */
-  plateG.addColorStop(0, '#353d66');
-  plateG.addColorStop(0.5, '#2a3256');
-  plateG.addColorStop(1, '#202847');   // v49: a step back up -- v48's contrast, without the void
+  plateG.addColorStop(0, '#283256');
+  plateG.addColorStop(0.5, '#233154');
+  plateG.addColorStop(1, '#1e2747');   // v64: #233154 exactly -- handbook cloth and manifest ink
   ctx.fillStyle = plateG;
   roundRect(ctx, plateX0, plateY0, plateX1 - plateX0, plateY1 - plateY0, 18 * u); ctx.fill();
   ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
   ctx.save();
   roundRect(ctx, plateX0, plateY0, plateX1 - plateX0, plateY1 - plateY0, 18 * u); ctx.clip();
-  for (let i = 0; i < Math.round(w * h / 2200); i++) {
-    const gx = plateX0 + hash2(i, 67, 11) * (plateX1 - plateX0);
-    const gy = plateY0 + hash2(i, 67, 23) * (plateY1 - plateY0);
-    ctx.fillStyle = i % 2 ? 'rgba(205,220,250,.07)' : 'rgba(0,0,0,.13)';
-    ctx.fillRect(gx, gy, 1.6, 1.6);
-  }
+  /* v64: crinkle speckle deleted -- 279 blue-white dots were the
+     loudest thing on the plate at 256 and said nothing. */
   const pool2 = ctx.createLinearGradient(plateX0, 0, plateX1, 0);
   pool2.addColorStop(0, 'rgba(24,32,66,.28)');
   pool2.addColorStop(0.55, 'rgba(255,184,108,0)');
@@ -3399,7 +4505,7 @@ function drawPanel(ctx, w, h, game) {
   ctx.restore();
   ctx.strokeStyle = 'rgba(6,8,20,.9)'; ctx.lineWidth = 2.4;
   roundRect(ctx, plateX0, plateY0, plateX1 - plateX0, plateY1 - plateY0, 18 * u); ctx.stroke();
-  ctx.strokeStyle = 'rgba(255,216,168,.55)'; ctx.lineWidth = 1.6;
+  ctx.strokeStyle = 'rgba(214,178,106,.65)'; ctx.lineWidth = 1.6;
   roundRect(ctx, plateX0 + 2.5, plateY0 + 2.5, plateX1 - plateX0 - 5, plateY1 - plateY0 - 5, 16 * u);
   ctx.stroke();
   for (const [sx, sy] of [
@@ -3415,23 +4521,118 @@ function drawPanel(ctx, w, h, game) {
      the width. Attitude owns the centre and is the largest thing on
      the panel; airspeed and altitude flank it; heading and vertical
      speed close the row. */
-  const rMain = 64 * u, rOuter = 61 * u;   // v49: the gaps had pixels the dials needed
-  drawHeading(ctx, w * 0.246, gaugeY, rOuter, plane, game, u);
-  drawAirspeedGauge(ctx, w * 0.373, gaugeY, rMain, plane, u, game);
-  drawAttitude(ctx, cx, gaugeY, 65 * u, plane, u);
-  drawAltimeterGauge(ctx, w * 0.627, gaugeY, rMain, plane, u);
-  drawVerticalSpeed(ctx, w * 0.754, gaugeY, rOuter, plane, u);
+  /* v75d: the primary three get the panel, the other two keep their
+     seats at the ends. Five near-equal dials was the honest
+     furniture and the wrong hierarchy -- speed, attitude and
+     altitude are the instruments a shear is flown on, so they grow
+     until the plate is mostly them, type and drums growing with the
+     cases, while heading and vertical speed shrink to secondary
+     size and, on final, sit a shade dimmer than the lit three the
+     way real instrument lighting leaves the edges of a panel. */
+  /* v76d: the dials absorb what the cabin scale gave back. At full
+     lean the primaries measure within a couple of pixels of v75's
+     on screen -- cases, numerals and drums together -- because
+     they grew in the panel instead of the whole room growing
+     around them and taking the furniture out of the picture. */
+  const lean = approachLean(game);
+  const rMain = (74 + 5 * lean) * u, rOuter = (54 + 1.5 * lean) * u;
+  const uMain = u * (1.09 + 0.06 * lean), uOuter = u * (0.88 + 0.03 * lean);
+  drawHeading(ctx, w * 0.222, gaugeY, rOuter, plane, game, uOuter);
+  drawVerticalSpeed(ctx, w * 0.778, gaugeY, rOuter, plane, uOuter, game);
+  if (approachEvent(game)) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(16,20,42,.26)';
+    for (const gx of [w * 0.222, w * 0.778]) {
+      ctx.beginPath(); ctx.arc(gx, gaugeY, rOuter + 2 * u, 0, TAU); ctx.fill();
+    }
+    ctx.restore();
+  }
+  drawAirspeedGauge(ctx, w * 0.362, gaugeY, rMain, plane, uMain, game);
+  drawAttitude(ctx, cx, gaugeY, (77 + 5 * lean) * u, plane, uMain);
+  drawAltimeterGauge(ctx, w * 0.638, gaugeY, rMain, plane, uMain);
 
   drawFloor(ctx, w, h, L);
   drawPlacard(ctx, w, h, L);
   drawPilotKit(ctx, w, h, L);
-  drawChartClipboard(ctx, w, h, game, L);
-  drawRadioStack(ctx, w, h, game, L);
+  /* v76d: furniture follows the framing instead of falling out of
+     it. As the lean comes in, the chart clipboard and the radio
+     stack with its HOME FIELD tag shrink one size and settle whole
+     into the lower corners -- the gutters the panel leaves at this
+     scale are measured, and each card is fitted inside its gutter
+     with margin on every side, border, screws, string and postmark
+     included. A pilot on short final isn't reading the chart, but
+     the chart is still in the aeroplane, clipped by her knee where
+     she left it; half a clipboard was never a place it could be.
+     The lower band rises the few pixels the cabin scale spends, so
+     the throttle and lantern consoles keep their plinths, labels
+     and the floor in front of them. Everything interpolates with
+     the same lean the lens uses, so a live approach watches the
+     cards tuck in as her head comes forward, and cruise -- lean
+     zero -- is pixel for pixel the cabin it always was. */
+  const tuck = (fromX, fromY, toX, toY, size, draw) => {
+    ctx.save();
+    const k = lerp(1, size, lean);
+    ctx.translate(lerp(fromX, toX, lean), lerp(fromY, toY, lean));
+    ctx.scale(k, k);
+    ctx.translate(-fromX, -fromY);
+    draw();
+    ctx.restore();
+  };
+  // Chart: 194x184 board centred (104, h-114); at .76 it fills the
+  // left gutter (visible edge to plate) with a margin all round.
+  tuck(104 * u, h - 114 * u, 128 * u, h - 92 * u, 0.76,
+    () => drawChartClipboard(ctx, w, h, game, L));
+  // Radios + tag: 192 wide, h-207 to h-24, tag swing included in
+  // the margin. HOME FIELD and the mail line stay whole and lit
+  // enough to close the story: every parcel away, come home.
+  tuck(w - 110 * u, h - 115.5 * u, w - 127 * u, h - 91.5 * u, 0.76,
+    () => drawRadioStack(ctx, w, h, game, L));
+  drawSideShade(ctx, w, h, game);
+  ctx.save();
+  ctx.translate(0, -7 * u * lean);
   drawEngineStrip(ctx, w, h, plane, L);
   drawAnnunciators(ctx, w, h, plane, time, L);
   drawThrottleQuadrant(ctx, w, h, plane, L);
   drawLanternLever(ctx, w, h, plane, time, L);
   drawStick(ctx, w, h, plane, time, L);
+  ctx.restore();
+}
+
+/* v52: the sides of the cabin fall into shade. The chart, the radio
+   stack and the delivery tag are all real and all still there --
+   enlarge the frame and every port name and frequency is still
+   there to read -- but they were lit like the instruments, and at tile
+   size that made three competing pictures out of one seat. A pilot
+   on short final isn't reading the chart; the chart is in the gloom
+   by her knee while the runway, the warning and the five dials hold
+   the light. Two soft gradients from the door posts inward, ending
+   clear of the outer dials, are the whole trick: nothing is deleted,
+   nothing moves, the eye just stops being asked to read everything
+   at once. */
+function drawSideShade(ctx, w, h, game = null) {
+  /* v75d: on final the cabin lights are down. Unlit chart paper at
+     dusk is not the brightest object in the aeroplane, and the old
+     shade was too polite to say so; the lean deepens the gloom over
+     chart, radio and delivery tag until only the instruments, the
+     strip and the warning hold real light. Cruise keeps the gentler
+     shade, because in cruise she is reading that chart. */
+  const lean = game ? approachLean(game) : 0;
+  /* v76d: shade, not a blackout. v75 drove the edges to .90, which
+     made sense only while the cards were leaving the frame; whole
+     cards under that gloom would be silhouettes, and the HOME
+     FIELD line has to stay readable -- it's the flight's last
+     sentence. The corners still sit a stop under the instruments. */
+  const edge = 0.46 + 0.16 * lean, mid = 0.28 + 0.12 * lean;
+  ctx.save();
+  for (const [x0, x1] of [[0, w * (0.205 - 0.012 * lean)], [w, w * (0.795 + 0.012 * lean)]]) {
+    const g = ctx.createLinearGradient(x0, 0, x1, 0);
+    g.addColorStop(0, `rgba(18,15,30,${edge})`);
+    g.addColorStop(0.68, `rgba(18,15,30,${mid})`);
+    g.addColorStop(1, 'rgba(26,21,34,0)');   // v64: shade, not a blue filter over the chart
+    ctx.fillStyle = g;
+    ctx.fillRect(Math.min(x0, x1), 0, Math.abs(x1 - x0), h);
+  }
+  ctx.restore();
 }
 
 /* v24: the pilot's kit on the glareshield — a scarf folded where
@@ -3453,7 +4654,7 @@ function drawPanel(ctx, w, h, game) {
    is the one place on the plate with nothing to lose. */
 function drawPilotKit(ctx, w, h, L) {
   const { u, shieldY } = L;
-  const x = w * 0.338, y = shieldY + 13 * u;
+  const x = w * 0.306, y = shieldY + 13 * u;   // v75d: the gap moved with the dials
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(-0.03);
@@ -3624,7 +4825,7 @@ function drawFloor(ctx, w, h, L) {
   // Board seams converging toward the panel, grain along each board.
   for (let i = -9; i <= 9; i++) {
     const topX = cx + i * 46 * u, botX = cx + i * 78 * u;
-    ctx.strokeStyle = 'rgba(12,8,8,.85)'; ctx.lineWidth = 2 * u;
+    ctx.strokeStyle = 'rgba(12,8,8,.52)'; ctx.lineWidth = 2 * u;
     ctx.beginPath(); ctx.moveTo(topX, y0); ctx.lineTo(botX, h + 4); ctx.stroke();
     ctx.strokeStyle = 'rgba(255,200,146,.13)'; ctx.lineWidth = 1.2;
     ctx.beginPath(); ctx.moveTo(topX + 3 * u, y0); ctx.lineTo(botX + 5 * u, h + 4); ctx.stroke();
@@ -3703,7 +4904,7 @@ function drawPlacard(ctx, w, h, L) {
    ------------------------------------------------------------------------- */
 
 const DIAL_INK = '#2b2733';
-const DIAL_FAINT = 'rgba(60,52,58,.55)';
+const DIAL_FAINT = 'rgba(60,52,58,.30)';   // v52: minor ticks are print, not information
 
 /* Aged dial card, clipped to the face. What made the v11 dials read
    as web icons wasn't the ivory — it was that the ivory was perfectly
@@ -3753,20 +4954,20 @@ function dialPaper(ctx, x, y, dr, u, seed) {
   ctx.closePath();
   ctx.fillStyle = 'rgba(172,130,80,.10)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(146,104,60,.34)';
+  ctx.strokeStyle = 'rgba(146,104,60,.16)';
   ctx.lineWidth = 1.3 * u;
   ctx.stroke();
 
   /* Laid paper: fine horizontal chain lines, then the loose fibres
      themselves — short strokes in two tones, denser than they'd ever
      be noticed individually. */
-  ctx.strokeStyle = 'rgba(160,128,84,.10)';
+  ctx.strokeStyle = 'rgba(160,128,84,.045)';
   ctx.lineWidth = 1;
   for (let ly = y - dr; ly < y + dr; ly += 4.5 * u) {
     ctx.beginPath(); ctx.moveTo(x - dr, ly); ctx.lineTo(x + dr, ly); ctx.stroke();
   }
   ctx.lineCap = 'round';
-  for (let i = 0; i < 240; i++) {
+  for (let i = 0; i < 14; i++) {   // v64: manifest paper is clean stock, fibres go
     const a = hash2(i, seed, 19) * TAU;
     const d = Math.sqrt(hash2(i, seed, 23)) * dr * 0.99;
     const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d;
@@ -3783,7 +4984,7 @@ function dialPaper(ctx, x, y, dr, u, seed) {
   }
 
   // Foxing: rusty pinpoints, biased hard toward the rim where damp gets in.
-  for (let i = 0; i < 46; i++) {
+  for (let i = 0; i < 4; i++) {
     const a = hash2(i, seed, 43) * TAU;
     const d = dr * (0.55 + Math.pow(hash2(i, seed, 47), 0.45) * 0.45);
     const px = x + Math.cos(a) * d, py = y + Math.sin(a) * d;
@@ -3822,7 +5023,7 @@ function dialPaper(ctx, x, y, dr, u, seed) {
 function bezel(ctx, x, y, r, u, seed = 1) {
   // Warm backlight on the plate behind the case.
   const halo = ctx.createRadialGradient(x, y, r * 0.7, x, y, r * 1.38);
-  halo.addColorStop(0, 'rgba(255,190,114,.48)');   // v49: the panel lamps are ON
+  halo.addColorStop(0, 'rgba(255,190,114,.18)');   // v64: lamps on, five orange coins off
   halo.addColorStop(1, 'rgba(255,190,114,0)');
   ctx.fillStyle = halo;
   ctx.beginPath(); ctx.arc(x, y, r * 1.38, 0, TAU); ctx.fill();
@@ -3862,7 +5063,7 @@ function bezel(ctx, x, y, r, u, seed = 1) {
     ctx.lineWidth = 1;
     ctx.beginPath(); ctx.arc(x, y, r - (1.6 + i * 1.7) * u, 0, TAU); ctx.stroke();
   }
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < 6; i++) {
     const a = hash2(i, seed, 61) * TAU;
     const rr = r - (1.5 + hash2(i, seed, 67) * 7) * u;
     ctx.strokeStyle = i % 3
@@ -3898,10 +5099,10 @@ function bezel(ctx, x, y, r, u, seed = 1) {
   ctx.beginPath(); ctx.arc(x, y, r - 8.2 * u, 0, TAU); ctx.fill();
   const dr = r - 9.5 * u;
   const dial = ctx.createRadialGradient(x + dr * 0.25, y - dr * 0.45, dr * 0.1, x, y, dr * 1.12);
-  dial.addColorStop(0, '#fff7e2');
-  dial.addColorStop(0.55, '#f8e8c6');
-  dial.addColorStop(0.88, '#eed9b0');
-  dial.addColorStop(1, '#dabf94');   // v49: lit card, ink untouched
+  dial.addColorStop(0, '#f8ecd2');
+  dial.addColorStop(0.55, '#f3e7cb');
+  dial.addColorStop(0.88, '#e6d5b0');
+  dial.addColorStop(1, '#d9c9a6');   // v64: the manifest's own stock, lit
   ctx.fillStyle = dial;
   ctx.beginPath(); ctx.arc(x, y, dr, 0, TAU); ctx.fill();
   dialPaper(ctx, x, y, dr, u, seed);
@@ -3947,18 +5148,18 @@ function needle(ctx, x, y, dr, angle, u, tip = CRIMSON) {
   ctx.fillStyle = '#26222e';
   ctx.beginPath();
   ctx.moveTo(dr * 0.88, 0);
-  ctx.lineTo(dr * 0.08, -5.0 * u);
+  ctx.lineTo(dr * 0.08, -6.8 * u);
   ctx.lineTo(-dr * 0.24, -3.4 * u);
   ctx.lineTo(-dr * 0.30, 0);
   ctx.lineTo(-dr * 0.24, 3.4 * u);
-  ctx.lineTo(dr * 0.08, 5.0 * u);
+  ctx.lineTo(dr * 0.08, 6.8 * u);
   ctx.closePath(); ctx.fill();
   ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
   ctx.fillStyle = tip;
   ctx.beginPath();
   ctx.moveTo(dr * 0.88, 0);
-  ctx.lineTo(dr * 0.58, -3.8 * u);
-  ctx.lineTo(dr * 0.58, 3.8 * u);
+  ctx.lineTo(dr * 0.52, -5.2 * u);
+  ctx.lineTo(dr * 0.52, 5.2 * u);
   ctx.closePath(); ctx.fill();
   ctx.restore();
   const hub = ctx.createRadialGradient(x - 2, y - 2, 1, x, y, 9 * u);
@@ -3968,17 +5169,50 @@ function needle(ctx, x, y, dr, angle, u, tip = CRIMSON) {
   ctx.strokeStyle = 'rgba(30,22,12,.75)'; ctx.lineWidth = 1; ctx.stroke();
 }
 
+/* v66: a needle the rough air won't leave alone. The panel has
+   always jolted a pixel or two in the shear, but a still frame
+   can't show a jolt -- it just shows a panel, possibly a pixel
+   from where it usually sits. What a still can show is the
+   smear: two faint copies of the needle at the edges of the
+   arc it's being shaken through, with the real needle exact on
+   top of them. The drum doesn't move, the needle doesn't lie,
+   and the dial still says the aeroplane is being worked on.
+   Amplitude is `rough` alone, so smooth wind keeps clean
+   needles, and it breathes a little with the clock live
+   because gusts aren't metronomes. */
+function needleGhosts(ctx, x, y, dr, angle, spread, u, rough, time, phase) {
+  if (rough <= 0.12) return;
+  const amp = spread * rough
+    * (0.78 + 0.22 * Math.sin(time * 5.3 + phase));
+  ctx.save();
+  for (const side of [-1, 1]) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle + side * amp);
+    ctx.fillStyle = `rgba(150,52,58,${0.30 * rough})`;
+    ctx.beginPath();
+    ctx.moveTo(dr * 0.88, 0);
+    ctx.lineTo(dr * 0.30, -4.6 * u);
+    ctx.lineTo(-dr * 0.20, -2.4 * u);
+    ctx.lineTo(-dr * 0.20, 2.4 * u);
+    ctx.lineTo(dr * 0.30, 4.6 * u);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 /* The drum window at the foot of a dial: the exact figure, dark on
    ivory so it's the highest-contrast thing on the instrument. No
    glow blur — that's what turned the old readouts to mush. */
-function drumWindow(ctx, x, y, text, u, color = '#8ff0d4') {
+function drumWindow(ctx, x, y, text, u, color = '#f3e7cb') {   // v64: printed drums, not LEDs
   ctx.save();
   /* v48: drum windows are the second reading layer after the warning.
      Their taller bezel and mono type survive the five-times shrink while
      staying below the dial labels and inside the brass cases. */
-  ctx.font = `bold ${18 * u}px ${MONO}`;
+  ctx.font = `bold ${20.5 * u}px ${MONO}`;
   const tw = ctx.measureText(text).width + 13 * u;
-  const th = 23 * u;
+  const th = 27 * u;
   ctx.fillStyle = brassGradient(ctx, x, y, tw / 2);
   roundRect(ctx, x - tw / 2 - 2, y - th / 2 - 2, tw + 4, th + 4, 4 * u); ctx.fill();
   ctx.fillStyle = '#0b1020';
@@ -4011,7 +5245,7 @@ function dialLabel(ctx, x, y, label, u) {
   ctx.beginPath(); ctx.ellipse(x, y, tw * 0.72, 11 * u, 0, 0, TAU); ctx.fill();
   ctx.fillStyle = 'rgba(255,250,232,.55)';
   ctx.fillText(label, x, y + 1);
-  ctx.fillStyle = 'rgba(52,42,46,.96)';
+  ctx.fillStyle = 'rgba(52,42,46,.70)';
   ctx.fillText(label, x, y);
   ctx.restore();
 }
@@ -4025,26 +5259,26 @@ function dialScale(ctx, x, y, dr, u, ticks) {
      inside the numerals. Two ink circles do a surprising amount of
      work: they're what a printed dial actually has, and their absence
      is why floating ticks read as an icon set. */
-  ctx.strokeStyle = 'rgba(52,44,48,.72)'; ctx.lineWidth = 1.4 * u;
+  ctx.strokeStyle = 'rgba(52,44,48,.50)'; ctx.lineWidth = 1.4 * u;
   ctx.beginPath(); ctx.arc(x, y, dr - 2 * u, 0, TAU); ctx.stroke();
   /* v48: minor print recedes so the pointer and major numerals make the
      instrument read as a handful of decisions, not a thicket of ticks. */
-  ctx.strokeStyle = 'rgba(52,44,48,.18)'; ctx.lineWidth = 0.8;
+  ctx.strokeStyle = 'rgba(52,44,48,0)'; ctx.lineWidth = 0.8;   // v58: one ring, not two
   ctx.beginPath(); ctx.arc(x, y, dr - 30 * u, 0, TAU); ctx.stroke();
   for (const { a, major, label, color } of ticks) {
     ctx.strokeStyle = major ? DIAL_INK : DIAL_FAINT;
-    ctx.lineWidth = (major ? 2.9 : 0.9) * u;
+    ctx.lineWidth = (major ? 4.4 : 2.2) * u;   // v58: ticks you can count from the tile
     ctx.beginPath();
     ctx.moveTo(
-      x + Math.cos(a) * (dr - (major ? 11 : 7.5) * u),
-      y + Math.sin(a) * (dr - (major ? 11 : 7.5) * u),
+      x + Math.cos(a) * (dr - (major ? 13 : 8.5) * u),
+      y + Math.sin(a) * (dr - (major ? 13 : 8.5) * u),
     );
     ctx.lineTo(x + Math.cos(a) * (dr - 2 * u), y + Math.sin(a) * (dr - 2 * u));
     ctx.stroke();
     if (label != null) {
-      const lx = x + Math.cos(a) * (dr - 19.5 * u);
-      const ly = y + Math.sin(a) * (dr - 19.5 * u);
-      ctx.font = `bold ${18.5 * u}px ${SERIF}`;   // v48: the majors carry the dial now
+      const lx = x + Math.cos(a) * (dr - 23 * u);
+      const ly = y + Math.sin(a) * (dr - 23 * u);
+      ctx.font = `bold ${22 * u}px ${SERIF}`;   // v48: the majors carry the dial now
       // Letterpress bite: a pale offset under the ink, nothing more.
       ctx.fillStyle = 'rgba(255,250,232,.5)';
       ctx.fillText(String(label), lx, ly + 1);
@@ -4068,15 +5302,15 @@ function drawAttitude(ctx, x, y, r, plane, u) {
   ctx.translate(0, clamp(plane.pitch, -20, 20) * dr * 0.022);
   // Dusk sky over a dark sea — the same evening as outside the glass.
   const sky = ctx.createLinearGradient(0, -dr * 1.4, 0, 0);
-  sky.addColorStop(0, '#38538f');
-  sky.addColorStop(0.58, '#8d80b8');
-  sky.addColorStop(1, '#ffb37e');   // v49: the centre dial stops being the panel's hole
+  sky.addColorStop(0, '#2e3a5e');
+  sky.addColorStop(0.58, '#7a5f6e');
+  sky.addColorStop(1, '#d9a06a');   // v64: the dusk outside, in miniature
   ctx.fillStyle = sky;
   ctx.fillRect(-dr * 1.5, -dr * 1.5, dr * 3, dr * 1.5);
   const sea = ctx.createLinearGradient(0, 0, 0, dr * 1.4);
-  sea.addColorStop(0, '#3d7584');
-  sea.addColorStop(0.3, '#2a526e');
-  sea.addColorStop(1, '#1c324e');
+  sea.addColorStop(0, '#2e4a52');
+  sea.addColorStop(0.3, '#233154');
+  sea.addColorStop(1, '#1c2440');
   ctx.fillStyle = sea;
   ctx.fillRect(-dr * 1.5, 0, dr * 3, dr * 1.5);
   ctx.fillStyle = '#fff0cd';
@@ -4084,11 +5318,11 @@ function drawAttitude(ctx, x, y, r, plane, u) {
   /* Pitch ladder, lines only. The degree numbers were the smallest
      text on the whole panel and told the pilot nothing the lines
      didn't. */
-  ctx.strokeStyle = 'rgba(255,242,218,.92)';
+  ctx.strokeStyle = 'rgba(255,242,218,.62)';
   ctx.lineWidth = 2 * u; ctx.lineCap = 'round';
-  for (const deg of [-20, -10, 10, 20]) {
+  for (const deg of [-15, 15]) {   // v58
     const ly = -deg * dr * 0.022;
-    const half = (deg % 20 === 0 ? dr * 0.34 : dr * 0.20);
+    const half = dr * 0.30;
     ctx.beginPath();
     ctx.moveTo(-half, ly); ctx.lineTo(-dr * 0.08, ly);
     ctx.moveTo(dr * 0.08, ly); ctx.lineTo(half, ly);
@@ -4143,7 +5377,7 @@ function drawAirspeedGauge(ctx, x, y, r, plane, u, game = null) {
   const angle = (v) => SWEEP_START + clamp(v / 160, 0, 1) * SWEEP;
   /* Operating arcs just inside the rim: green cruise, amber caution,
      and the crimson line you don't cross. */
-  for (const [a, b, color] of [[55, 118, '#2f8a66'], [118, 142, '#d98e2e']]) {
+  for (const [a, b, color] of [[55, 118, '#2e6b62'], [118, 142, '#d98e2e']]) {
     ctx.strokeStyle = color; ctx.lineWidth = 5.5 * u;
     ctx.beginPath(); ctx.arc(x, y, dr - 4.5 * u, angle(a), angle(b)); ctx.stroke();
   }
@@ -4153,7 +5387,7 @@ function drawAirspeedGauge(ctx, x, y, r, plane, u, game = null) {
   ctx.lineTo(x + Math.cos(angle(142)) * (dr - 1), y + Math.sin(angle(142)) * (dr - 1));
   ctx.stroke();
   const ticks = [];
-  for (let v = 0; v <= 160; v += 10) {
+  for (let v = 0; v <= 160; v += 20) {
     ticks.push({
       a: angle(v), major: v % 40 === 0, label: v % 40 === 0 ? v : null,
     });
@@ -4176,7 +5410,7 @@ function drawAirspeedGauge(ctx, x, y, r, plane, u, game = null) {
     ctx.lineJoin = 'round';
     poly(ctx, [[0, 16 * u], [-9.5 * u, -3 * u], [9.5 * u, -3 * u]]);   // v48: the bug, unlabeled and unmissable
     ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#8ff0d4';
+    ctx.fillStyle = '#a8c8b8';
     poly(ctx, [[0, 9 * u], [-3.5 * u, 0], [3.5 * u, 0]]);
     ctx.fill();
     ctx.restore();
@@ -4188,9 +5422,17 @@ function drawAirspeedGauge(ctx, x, y, r, plane, u, game = null) {
      to read would sit on the 0 and the 160. Big numerals won that
      argument. */
   const danger = plane.stall || plane.speed < 50;
+  if (game) {
+    /* About three and a half knots of shake at full rough air --
+       the speed really is wandering that far in this layer, and
+       the gap to the Vref bug stays readable through it. */
+    needleGhosts(ctx, x, y, dr, angle(plane.speed),
+      (3.5 / 160) * SWEEP, u, windField(game, approach).rough,
+      game.time || 0, 1.3);
+  }
   needle(ctx, x, y, dr, angle(plane.speed), u, danger ? '#c23a3a' : CRIMSON);
   drumWindow(ctx, x, y + dr * 0.75, `${Math.round(plane.speed)} KT`, u,
-    danger ? '#ff9a88' : '#8ff0d4');
+    danger ? '#ff9a88' : '#f3e7cb');
   gaugeGlass(ctx, x, y, dr, u);
 }
 
@@ -4198,13 +5440,15 @@ function drawAltimeterGauge(ctx, x, y, r, plane, u) {
   const dr = bezel(ctx, x, y, r, u, 43);
   const alt = Math.max(0, plane.altitude);
   const ticks = [];
-  for (let i = 0; i < 50; i++) {
+  for (let i = 0; i < 20; i++) {
     /* Single hundreds numerals. The 5 gives up its spot to the drum
-       window, exactly as it does on a real drum altimeter. */
+       window, exactly as it does on a real drum altimeter. v58: ten
+       majors and the halves between them, nothing finer -- fifty
+       ticks was a comb, and a comb at 256 wide is grey. */
     ticks.push({
-      a: -Math.PI / 2 + (i / 50) * TAU,
-      major: i % 5 === 0,
-      label: i % 5 === 0 && i !== 25 ? i / 5 : null,
+      a: -Math.PI / 2 + (i / 20) * TAU,
+      major: i % 2 === 0,
+      label: i % 2 === 0 && i !== 10 ? i / 2 : null,
     });
   }
   dialScale(ctx, x, y, dr, u, ticks);
@@ -4213,12 +5457,7 @@ function drawAltimeterGauge(ctx, x, y, r, plane, u) {
      judge reading 6.8 against a drum that says 680 shouldn't have to
      do the reconciliation themselves, and the multiplier is also
      what tells you the short brass hand is counting thousands. */
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.font = `bold ${10.5 * u}px ${SANS}`;
-  ctx.fillStyle = 'rgba(255,250,232,.5)';
-  ctx.fillText('×100 FEET', x, y + dr * 0.34 + 1);
-  ctx.fillStyle = 'rgba(74,58,52,.97)';
-  ctx.fillText('×100 FEET', x, y + dr * 0.34);
+  /* v58: the multiplier caption goes; the drum carries the exact feet. */
   // Thousands hand, short and broad, under the hundreds needle.
   ctx.save();
   ctx.translate(x, y);
@@ -4239,23 +5478,23 @@ function drawHeading(ctx, x, y, r, plane, game, u) {
   ctx.translate(x, y);
   ctx.rotate((-plane.heading * Math.PI) / 180);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  for (let deg = 0; deg < 360; deg += 10) {
+  for (let deg = 0; deg < 360; deg += 30) {   // v58
     const a = -Math.PI / 2 + (deg * Math.PI) / 180;
     const major = deg % 30 === 0;
     ctx.strokeStyle = major ? DIAL_INK : DIAL_FAINT;
-    ctx.lineWidth = (major ? 2.9 : 0.9) * u;
+    ctx.lineWidth = 4.2 * u;
     ctx.beginPath();
-    ctx.moveTo(Math.cos(a) * (dr - (major ? 11 : 7.5) * u), Math.sin(a) * (dr - (major ? 11 : 7.5) * u));
+    ctx.moveTo(Math.cos(a) * (dr - 13 * u), Math.sin(a) * (dr - 13 * u));
     ctx.lineTo(Math.cos(a) * (dr - 2 * u), Math.sin(a) * (dr - 2 * u));
     ctx.stroke();
     if (major) {
       const label = { 0: 'N', 90: 'E', 180: 'S', 270: 'W' }[deg] || String(deg / 10);
       const cardinal = deg % 90 === 0;
       ctx.save();
-      ctx.translate(Math.cos(a) * (dr - 19.5 * u), Math.sin(a) * (dr - 19.5 * u));
+      ctx.translate(Math.cos(a) * (dr - 23.5 * u), Math.sin(a) * (dr - 23.5 * u));
       ctx.rotate(a + Math.PI / 2);
-      ctx.fillStyle = deg === 0 ? '#b23a3a' : DIAL_INK;
-      ctx.font = `bold ${(cardinal ? 18 : 14.5) * u}px ${SERIF}`;
+      ctx.fillStyle = deg === 0 ? '#b23a3a' : cardinal ? DIAL_INK : 'rgba(43,39,51,.58)';   // v52: cardinals carry the card
+      ctx.font = `bold ${(cardinal ? 23 : 17) * u}px ${SERIF}`;
       ctx.fillText(label, 0, 0);
       ctx.restore();
     }
@@ -4289,13 +5528,13 @@ function drawHeading(ctx, x, y, r, plane, game, u) {
   ctx.fillStyle = CRIMSON;
   ctx.fillRect(-3, -14, 6, 5);
   ctx.restore();
-  dialLabel(ctx, x, y + dr * 0.43, 'HEADING', u);   // v48: clear of the taller drum
+  /* v58: no HEADING caption -- the aeroplane and the card say it, and 10px type is dirt in the tile. */
   const hdg = String(Math.round(((plane.heading % 360) + 360) % 360) % 360).padStart(3, '0'); // round can make 360
-  drumWindow(ctx, x, y + dr * 0.77, `${hdg}°`, u, '#8ff0d4');
+  drumWindow(ctx, x, y + dr * 0.77, `${hdg}°`, u, '#f3e7cb');
   gaugeGlass(ctx, x, y, dr, u);
 }
 
-function drawVerticalSpeed(ctx, x, y, r, plane, u) {
+function drawVerticalSpeed(ctx, x, y, r, plane, u, game = null) {
   const dr = bezel(ctx, x, y, r, u, 59);
   /* Calibration, and a unit this dial had wrong. The simulation
      climbs in metres per second — physics adds verticalSpeed ×
@@ -4321,7 +5560,7 @@ function drawVerticalSpeed(ctx, x, y, r, plane, u) {
     : 8 + 7 * (1 - Math.exp(-(mag - 8) / 9)));
   const angle = (v) => Math.PI + (v / 15) * Math.PI * 0.75;
   const ticks = [];
-  for (let v = -15; v <= 15; v += 1) {
+  for (let v = -15; v <= 15; v += 2.5) {
     ticks.push({
       a: angle(v),
       major: v % 5 === 0,
@@ -4333,39 +5572,25 @@ function drawVerticalSpeed(ctx, x, y, r, plane, u) {
   /* UP and DOWN along the scale's shoulders, printed in the ink of
      their half. Cheap, period-correct, and they settle at a glance
      which side of zero the needle is on. */
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.font = `bold ${8.5 * u}px ${SANS}`;
-  for (const [word, v, color] of [['UP', 7.5, 'rgba(20,110,92,.95)'],
-    ['DOWN', -7.5, 'rgba(160,52,52,.95)']]) {
-    const a = angle(v);
-    ctx.save();
-    ctx.translate(x + Math.cos(a) * (dr - 33 * u), y + Math.sin(a) * (dr - 33 * u));
-    ctx.rotate(a + Math.PI / 2 + (v < 0 ? Math.PI : 0));
-    ctx.fillStyle = color;
-    ctx.fillText(word, 0, 0);
-    ctx.restore();
+  /* v58: UP/DOWN and the VERT SPEED block go. Zero in red, the needle
+     below it, and the sink tag on the warning plate are the story;
+     eight-pixel captions only made the dial look dirty from the tile. */
+  if (game) {
+    /* The variometer shakes hardest of the five, the way a
+       capsule with a restricted leak does in a downdraft:
+       roughly eighty feet a minute either way at full rough. */
+    needleGhosts(ctx, x, y, dr, angle(vs), (0.8 / 15) * Math.PI * 0.75,
+      u, windField(game, approachEvent(game)).rough, game.time || 0, 4.1);
   }
-  /* The scale wraps three quarters of the dial, so the only free air
-     is the wedge on the right. Name and units go there, printed
-     straight on the card over a feathered clear patch — the cream
-     rounded box is gone, and "×100 FT/MIN" finally says what the 5,
-     10 and 15 are counting. There's still no drum: a vertical speed
-     is a trend, and the needle says it better than a number would. */
-  const patch = ctx.createRadialGradient(x + 27 * u, y, 2, x + 27 * u, y, 30 * u);
-  patch.addColorStop(0, 'rgba(246,232,202,.96)');
-  patch.addColorStop(0.7, 'rgba(246,232,202,.88)');
-  patch.addColorStop(1, 'rgba(246,232,202,0)');
-  ctx.fillStyle = patch;
-  ctx.beginPath(); ctx.ellipse(x + 27 * u, y, 29 * u, 23 * u, 0, 0, TAU); ctx.fill();
-  ctx.fillStyle = 'rgba(52,42,46,.96)';
-  ctx.font = `bold ${10 * u}px ${SANS}`;
-  ctx.fillText('VERT', x + 27 * u, y - 13 * u);
-  ctx.fillText('SPEED', x + 27 * u, y - 2 * u);
-  ctx.font = `bold ${8 * u}px ${SANS}`;
-  ctx.fillStyle = 'rgba(122,72,52,.97)';
-  ctx.fillText('×100', x + 27 * u, y + 8.5 * u);
-  ctx.fillText('FT/MIN', x + 27 * u, y + 17.5 * u);
   needle(ctx, x, y, dr, angle(vs), u, vs >= 0 ? '#148a72' : CRIMSON);
+  /* v75d: the exact rate, on the dial that measures it. It used to
+     hang off the warning plate in the glass, a red tag standing in
+     the approach; a drum at the foot of the variometer is where a
+     pilot's scan already goes for it, and it works in cruise too. */
+  const fpm = Math.round(plane.verticalSpeed * 196.85 / 10) * 10;
+  drumWindow(ctx, x, y + dr * 0.72,
+    `${fpm > 0 ? '+' : fpm < 0 ? '\u2212' : ''}${Math.abs(fpm)}`, u,
+    fpm < -400 ? '#ff9a88' : '#f3e7cb');
   gaugeGlass(ctx, x, y, dr, u);
 }
 
@@ -4394,7 +5619,7 @@ function inset(ctx, x, y, w, h, u) {
 function drawEngineStrip(ctx, w, h, plane, L) {
   const { u } = L;
   const x = L.plateX0 + 6 * u, y = h - 57 * u;
-  const bw = 134 * u, bh = 37 * u;
+  const bw = 106 * u, bh = 37 * u;   // v75d: clear of the throttle console in its new gap
   inset(ctx, x, y, bw, bh, u);
   const fuel = clamp(plane.fuel, 0, 1);
   const rpm = Math.round((650 + plane.throttle * 1750
@@ -4420,7 +5645,7 @@ function drawEngineStrip(ctx, w, h, plane, L) {
   roundRect(ctx, bx, by, bwid * 0.18, bhei, 4 * u); ctx.fill();
   const fill = ctx.createLinearGradient(bx, by, bx, by + bhei);
   if (fuel < 0.2) { fill.addColorStop(0, '#ff9a7a'); fill.addColorStop(1, '#c23a3a'); }
-  else { fill.addColorStop(0, '#8ff0d4'); fill.addColorStop(1, '#1f9a7c'); }
+  else { fill.addColorStop(0, '#8fb8a4'); fill.addColorStop(1, '#2e6b62'); }   // v64: handbook tab teal
   ctx.fillStyle = fill;
   if (fuel > 0.005) {
     roundRect(ctx, bx, by, Math.max(6 * u, bwid * fuel), bhei, 4 * u); ctx.fill();
@@ -4434,12 +5659,12 @@ function drawEngineStrip(ctx, w, h, plane, L) {
   ctx.strokeStyle = 'rgba(255,212,150,.4)'; ctx.lineWidth = 1;
   roundRect(ctx, bx, by, bwid, bhei, 4 * u); ctx.stroke();
   ctx.textAlign = 'left';
-  ctx.fillStyle = 'rgba(178,206,202,.9)';
+  ctx.fillStyle = 'rgba(178,206,202,.55)';
   ctx.font = `bold ${8 * u}px ${SANS}`;
   ctx.fillText('ENGINE', bx, y + 30.5 * u);
   ctx.textAlign = 'right';
   ctx.font = `bold ${8.5 * u}px ${MONO}`;
-  ctx.fillStyle = 'rgba(170,194,190,.72)';
+  ctx.fillStyle = 'rgba(170,194,190,.50)';
   ctx.fillText(`${rpm} RPM`, bx + bwid, y + 30.5 * u);
   void w;
 }
@@ -4453,8 +5678,8 @@ function drawAnnunciators(ctx, w, h, plane, time, L) {
   const x = L.plateX1 - 6 * u - bw, y = h - 57 * u;
   inset(ctx, x, y, bw, bh, u);
   const lamps = [
-    ['PARCEL', plane.parcel, '#5fe8c8'],
-    ['AUTO', plane.autopilot, '#8cc8ff'],
+    ['PARCEL', plane.parcel, '#8fb8a4'],
+    ['AUTO', plane.autopilot, '#a8b8d0'],
     ['FUEL LO', plane.fuel < 0.2, '#ffc86e'],
     ['STALL', plane.stall, '#ff6a5e'],
   ];
@@ -4473,7 +5698,7 @@ function drawAnnunciators(ctx, w, h, plane, time, L) {
     ctx.restore();
     ctx.strokeStyle = 'rgba(255,212,150,.35)'; ctx.lineWidth = 1;
     roundRect(ctx, lx, ly, lw, lh, 3 * u); ctx.stroke();
-    ctx.fillStyle = lit ? '#12202a' : 'rgba(178,198,196,.62)';
+    ctx.fillStyle = lit ? '#12202a' : 'rgba(178,198,196,.38)';
     ctx.font = `bold ${8.5 * u}px ${SANS}`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(label, lx + lw / 2, ly + lh / 2 + 0.5);
@@ -4515,9 +5740,9 @@ function drawChartClipboard(ctx, w, h, game, L) {
    * panel. It was the brightest thing in the 256-wide frame after
    * the runway, and a chart shouldn't out-shout short final. */
   const paper = ctx.createLinearGradient(px, py, px + pw, py + ph);
-  paper.addColorStop(0, '#ecdcbc');
-  paper.addColorStop(0.6, '#e2cfa6');
-  paper.addColorStop(1, '#d2b98a');
+  paper.addColorStop(0, '#f3e7cb');
+  paper.addColorStop(0.6, '#e8d8b4');
+  paper.addColorStop(1, '#d9c9a6');
   ctx.fillStyle = paper;
   ctx.fillRect(px, py, pw, ph);
   ctx.save();
@@ -4551,7 +5776,7 @@ function drawChartClipboard(ctx, w, h, game, L) {
   // Islands under every stop, inked coastlines.
   stops.forEach(([, dx, dy], i) => {
     const ix = mapX(dx), iy = mapY(dy);
-    for (const [scale, color] of [[1.45, 'rgba(120,184,178,.5)'], [1, '#7ba877']]) {
+    for (const [scale, color] of [[1.45, 'rgba(110,150,140,.32)'], [1, '#7d8f6a']]) {
       ctx.fillStyle = color;
       ctx.beginPath();
       for (let k = 0; k <= 12; k++) {
@@ -4600,7 +5825,7 @@ function drawChartClipboard(ctx, w, h, game, L) {
       ctx.lineWidth = 1.6 * u;
       ctx.beginPath(); ctx.ellipse(ix, iy, 20 * u, 15 * u, 0.12, 0.5, 2.7); ctx.stroke();
     }
-    ctx.fillStyle = i < done ? '#2f8a66' : '#e8a94e';
+    ctx.fillStyle = i < done ? '#2e6b62' : '#e8a94e';
     ctx.beginPath(); ctx.arc(ix, iy, 4.5 * u, 0, TAU); ctx.fill();
     ctx.strokeStyle = 'rgba(70,50,30,.85)'; ctx.lineWidth = 1.2; ctx.stroke();
     if (i < done) {
@@ -4739,8 +5964,8 @@ function drawRadioStack(ctx, w, h, game, L) {
   ctx.shadowColor = 'rgba(3,5,14,.75)';
   ctx.shadowBlur = 15; ctx.shadowOffsetY = 6;
   const box = ctx.createLinearGradient(x, y, x, y + sh);
-  box.addColorStop(0, '#343b5e');
-  box.addColorStop(1, '#1c2138');
+  box.addColorStop(0, '#2a3358');
+  box.addColorStop(1, '#1e2747');
   ctx.fillStyle = box;
   roundRect(ctx, x, y, sw, sh, 10 * u); ctx.fill();
   ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
@@ -4752,7 +5977,7 @@ function drawRadioStack(ctx, w, h, game, L) {
     },
     {
       label: 'MAIL', main: next, sub: `${done} OF ${stops.length} DELIVERED`,
-      color: '#7df0d2', size: 16.5,
+      color: '#a8c8b8', size: 16.5,
     },
   ];
   units.forEach((unit, i) => {
@@ -4834,8 +6059,8 @@ function drawRadioStack(ctx, w, h, game, L) {
   ctx.rotate(0.03);
   ctx.shadowColor = 'rgba(3,5,14,.7)'; ctx.shadowBlur = 12; ctx.shadowOffsetY = 6;
   const tag = ctx.createLinearGradient(-tw / 2, 0, tw / 2, th);
-  tag.addColorStop(0, '#ecdcbc');
-  tag.addColorStop(1, '#d0b586');
+  tag.addColorStop(0, '#f3e7cb');
+  tag.addColorStop(1, '#d9c9a6');
   ctx.fillStyle = tag;
   ctx.beginPath();
   ctx.moveTo(-tw / 2 + 15 * u, 0);
@@ -4995,9 +6220,9 @@ function drawThrottleQuadrant(ctx, w, h, plane, L) {
      is a shade smaller. At full throttle the ball can still kiss
      the drum window's brass frame, but the figures stay clear at
      every setting, which is the part a pilot reads. */
-  const x = w * 0.319;
+  const x = w * 0.284;   // v75d: the gap between heading and airspeed moved; the knob follows it, clear of the 61 KT drum at every setting
   ctx.save();
-  const { topY } = drawConsole(ctx, h, x, 52 * u, 60 * u, 'THROTTLE', u);
+  const { topY } = drawConsole(ctx, h, x, 46 * u, 52 * u, 'THROTTLE', u);
   const slotY = topY + 12 * u, span = 36 * u;
   ctx.strokeStyle = '#070a16'; ctx.lineWidth = 8.5 * u; ctx.lineCap = 'round';
   ctx.beginPath();
@@ -5744,17 +6969,17 @@ function drawCabinLight(ctx, w, h, game) {
     ctx.save();
     ctx.globalCompositeOperation = 'soft-light';
     const plateWarm = ctx.createLinearGradient(0, plateY0, 0, plateY1);
-    plateWarm.addColorStop(0, `rgba(${warm},${0.85 * k})`);
-    plateWarm.addColorStop(0.55, `rgba(${warm},${0.65 * k})`);
-    plateWarm.addColorStop(1, `rgba(${warm},${0.40 * k})`);
+    plateWarm.addColorStop(0, `rgba(${warm},${0.30 * k})`);
+    plateWarm.addColorStop(0.55, `rgba(${warm},${0.22 * k})`);
+    plateWarm.addColorStop(1, `rgba(${warm},${0.14 * k})`);   // v64: navy stays navy, lamps just warm it
     ctx.fillStyle = plateWarm;
     ctx.fillRect(w * 0.14, plateY0, w * 0.72, plateY1 - plateY0);
     ctx.globalCompositeOperation = 'lighter';
     for (const fx of [0.246, 0.373, 0.5, 0.627, 0.754]) {
       const r = (fx === 0.5 ? 116 : 104) * u;
       const g = ctx.createRadialGradient(w * fx, gaugeY, r * 0.18, w * fx, gaugeY, r);
-      g.addColorStop(0, `rgba(${warm},${0.20 * k})`);   // v49
-      g.addColorStop(0.62, `rgba(${warm},${0.14 * k})`);
+      g.addColorStop(0, `rgba(${warm},${0.08 * k})`);
+      g.addColorStop(0.62, `rgba(${warm},${0.05 * k})`);
       g.addColorStop(1, `rgba(${warm},0)`);
       ctx.fillStyle = g;
       ctx.beginPath(); ctx.arc(w * fx, gaugeY, r, 0, TAU); ctx.fill();
@@ -5786,7 +7011,7 @@ function drawSunShaft(ctx, w, h, scene) {
   ]);
   ctx.fill();
   if (!night) {
-    for (let i = 0; i < 34; i++) {
+    for (let i = 0; i < 10; i++) {   // v64: motes
       const t = hash2(i, 91, 7);
       const px = lerp(w * 0.98, w * 0.50, t) + (hash2(i, 91, 13) - 0.5) * w * 0.09;
       const py = lerp(h * 0.14, h * 0.90, t) + (hash2(i, 91, 29) - 0.5) * h * 0.11;
@@ -5829,7 +7054,7 @@ function drawRingPass(ctx, w, h, game, event) {
   const { cx, cy, rx, ry, roll } = ringGeometry(w, h, game);
   const { age, quality, seed } = event;
 
-  /* Light off sixteen lanterns at once, coming through the windshield
+  /* Light off the gate's lanterns at once, coming through the windshield
      and lying across the cabin. Additive and centred on the ring, so
      it falls off the way real light does — hottest on the glareshield
      under the glass, a warm breath on the dials, nothing at the doors.
@@ -5857,53 +7082,45 @@ function drawRingPass(ctx, w, h, game, event) {
     ctx.restore();
   }
 
-  /* The wave itself, crossing the cabin. The burst outside already
-     sent two ellipses off the rim; these are the same wave a beat
-     later and much closer, drawn over the posts and the panel because
-     by now it's inside with the pilot. They stay on the ring's own
-     axes and roll with the bank — a circle here would announce that
-     the effect doesn't know what shape the gate is. */
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate(roll);
-  ctx.globalCompositeOperation = 'lighter';
-  for (const [delay, rgb, width, strength] of [
-    [0, '255,210,140', 2.8, 0.46],
-    [0.16, '140,238,212', 1.9, 0.34],
-  ]) {
-    const p = clamp((age - delay) / 0.95, 0, 1);
-    if (p <= 0 || p >= 1) continue;
-    const f = 1.02 + (1 - Math.pow(1 - p, 2)) * 0.95;
-    const alpha = Math.pow(1 - p, 1.25) * strength;
-    ctx.strokeStyle = `rgba(${rgb},${alpha})`;
-    ctx.lineWidth = width * u * (1 - p * 0.45);
-    ctx.beginPath(); ctx.ellipse(0, 0, rx * f, ry * f, 0, 0, TAU); ctx.stroke();
-    ctx.strokeStyle = `rgba(${rgb},${alpha * 0.30})`;
-    ctx.lineWidth = width * 3.2 * u * (1 - p * 0.4);
-    ctx.beginPath(); ctx.ellipse(0, 0, rx * f, ry * f, 0, 0, TAU); ctx.stroke();
-  }
-  ctx.restore();
+  /* No wave crosses the cabin any more (v68). Two ellipses used to
+     expand over the posts here, the hoop's shockwaves arriving a
+     beat late; the gate outside celebrates along its timber now,
+     and a circle in the cabin would be the portal sneaking back
+     in through the panel. What reaches the pilot is what would
+     really reach her: the spill above, and embers and paper off
+     the gate's own lamps, below. */
 
   /* One ember's path, shared by the streaks, the soft orbs and the
-     paper. Each starts on the rim where a lantern shook it loose —
-     never in the middle, which is what keeps the score readable — and
-     runs radially outward on the ring's ellipse, so the ones aimed
-     down cross the dials and the ones aimed sideways leave through
-     the doors. A little tangential swirl and a little rise, because
-     the ring is spinning air and lantern heat climbs. */
+     paper. Each starts on a lamp the gate actually hangs — crown,
+     strand or beacon, read off gateLamps() — never in the middle,
+     which is what keeps the score readable, and runs outward from
+     the opening the way air the aeroplane just displaced does: the
+     strands throw theirs through the doors, the crown's climb past
+     the header, and only the low lamps send anything over the
+     dials. A little swirl and a little rise, because lantern heat
+     climbs even in a slipstream. */
+  const gate = gateStations(w, h, game);
+  const lamps = gateLamps(gate);
   const flight = (i, salt, t, reach) => {
-    const a = roll + ((i + hash2(i, seed + salt, 3) * 0.85) / reach.count) * TAU;
+    const lamp = lamps[Math.floor(hash2(i, seed + salt, 3) * lamps.length) % lamps.length];
+    const ox = (lamp[0] + (hash2(i, seed + salt, 5) - 0.5) * 0.16) * gate.R;
+    const oy = (lamp[1] + (hash2(i, seed + salt, 19) - 0.5) * 0.12) * gate.R;
     const travel = 1 - Math.pow(1 - clamp(t, 0, 1), 1.7);
-    const f = lerp(
-      0.88 + hash2(i, seed + salt, 5) * 0.22,
-      reach.min + Math.pow(hash2(i, seed + salt, 7), 1.3) * reach.span,
-      travel,
-    );
-    const swirl = (hash2(i, seed + salt, 11) - 0.5) * 0.22 * travel;
+    /* Outward from the opening, stretched by the same reach table
+       the rim used, so the cabin still gets its near orbs and its
+       far streaks — they just leave from paper now. */
+    const len = Math.max(1, Math.hypot(ox, oy * 1.25));
+    const reachF = lerp(0,
+      (reach.min - 1 + Math.pow(hash2(i, seed + salt, 7), 1.3) * reach.span) * rx,
+      travel);
+    const swirl = (hash2(i, seed + salt, 11) - 0.5) * 0.30 * travel * rx;
+    const lx = ox + (ox / len) * reachF - (oy / len) * swirl;
+    const ly = oy + (oy * 1.25 / len) * reachF + (ox / len) * swirl
+      - 20 * u * t * t;
     return {
       travel,
-      x: cx + Math.cos(a) * rx * f - Math.sin(a) * rx * swirl,
-      y: cy + Math.sin(a) * ry * f + Math.cos(a) * ry * swirl - 20 * u * t * t,
+      x: gate.cx + lx * Math.cos(roll) - ly * Math.sin(roll),
+      y: gate.cy + lx * Math.sin(roll) + ly * Math.cos(roll),
     };
   };
   const phaseOf = (i, salt, delayMax, lifeMin, lifeSpan) => {
@@ -6062,8 +7279,8 @@ function drawRingScore(ctx, w, h, game, event) {
   const c1 = 1.70158;
   const pop = 1 + (c1 + 1) * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
   const rise = Math.max(0, age - 1.6) * 16 * u;
-  const word = quality > 0.82 ? 'PERFECT RING'
-    : quality > 0.5 ? 'GOLDEN RING' : 'CLIPPED THE RING';
+  const word = `LANTERN GATE · ${quality > 0.82 ? 'PERFECT'
+    : quality > 0.5 ? 'CLEAN' : 'CLIPPED'}`;
   const figure = `+${Math.round(points).toLocaleString('en-US')}`;
 
   ctx.save();
@@ -6092,7 +7309,7 @@ function drawRingScore(ctx, w, h, game, event) {
   ctx.strokeStyle = 'rgba(10,18,30,.92)';
   ctx.lineWidth = 4.5 * u;
   ctx.strokeText(word, 0, -50 * u);
-  ctx.fillStyle = '#8ff0d4';
+  ctx.fillStyle = '#e0c48c';
   ctx.fillText(word, 0, -50 * u);
   const wordHalf = ctx.measureText(word).width / 2;
   for (const side of [-1, 1]) {
@@ -6169,7 +7386,7 @@ function drawTowerCall(ctx, w, h, game, event) {
       ? `“Aurora Seven, clean through — ${next}'s lit for you.”`
       : '“Aurora Seven, you clipped that one. Lanterns everywhere!”');
 
-  const pw = 338 * u;   // v48: room for type the tile can almost read
+  const pw = (event.headline ? 322 : 338) * u;   // v75d: an approach call travels light
   ctx.save();
   ctx.font = `italic bold ${18 * u}px ${SERIF}`;
   const lines = [];
@@ -6182,16 +7399,22 @@ function drawTowerCall(ctx, w, h, game, event) {
     } else line = trial;
   }
   if (line) lines.push(line);
-  const ph = (48 + lines.length * 23) * u;
+  const ph = event.headline ? 98 * u : (48 + lines.length * 23) * u;
   /* Anchored to the radio stack it belongs to: drawRadioStack() puts
      that box at h - 207u, so the card sits a cord's length above it
      and slides in from the door side. */
   const radioY = h - 207 * u;
   const x = w - 14 * u - pw + (1 - enter) * 30 * u + exit * 18 * u;
-  const y = radioY - 10 * u - ph;
+  /* v75d: an approach call goes to the top corner, under the header
+     and clear of the strip. Anchored over the radio stack it sat
+     squarely on the right verge -- the tower's card covering the
+     runway the tower was clearing her onto. The ring call keeps its
+     old seat by the set, where nothing is trying to land. */
+  const y = event.headline ? 76 * u : radioY - 10 * u - ph;
   ctx.globalAlpha = alpha;
 
   // The cord down into COM 1, with the set's lamp answering at the end.
+  if (!event.headline) {
   ctx.strokeStyle = 'rgba(16,14,24,.92)';
   ctx.lineWidth = 3 * u;
   ctx.lineCap = 'round';
@@ -6205,17 +7428,18 @@ function drawTowerCall(ctx, w, h, game, event) {
   ctx.moveTo(x + pw * 0.84 - 1 * u, y + ph - 2 * u);
   ctx.quadraticCurveTo(x + pw * 0.90 - 1 * u, radioY + 2 * u, w - 53 * u, radioY + 10 * u);
   ctx.stroke();
+  }
 
   ctx.shadowColor = 'rgba(3,5,14,.78)';
   ctx.shadowBlur = 16 * u;
   ctx.shadowOffsetY = 6 * u;
   const box = ctx.createLinearGradient(x, y, x, y + ph);
-  box.addColorStop(0, 'rgba(62,74,116,.97)');   // v49: enamel, not a hole
-  box.addColorStop(1, 'rgba(34,42,74,.97)');
+  box.addColorStop(0, 'rgba(35,49,84,.97)');   // v64: handbook navy enamel, under the warning
+  box.addColorStop(1, 'rgba(26,36,64,.97)');
   ctx.fillStyle = box;
   roundRect(ctx, x, y, pw, ph, 10 * u); ctx.fill();
   ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
-  ctx.strokeStyle = 'rgba(255,212,150,.85)';
+  ctx.strokeStyle = 'rgba(255,212,150,.52)';
   ctx.lineWidth = 1.5 * u;
   roundRect(ctx, x, y, pw, ph, 10 * u); ctx.stroke();
   ctx.strokeStyle = 'rgba(150,190,210,.22)';
@@ -6320,7 +7544,7 @@ function drawTowerCall(ctx, w, h, game, event) {
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#ffd98f';
+  ctx.fillStyle = 'rgba(255,217,143,.82)';
   ctx.font = `900 ${14 * u}px ${SANS}`;
   ctx.fillText('HARBOR TOWER', x + 44 * u, headY);
 
@@ -6330,7 +7554,7 @@ function drawTowerCall(ctx, w, h, game, event) {
     const bx = x + (170 + i * 7.4) * u;
     const bh = (3 + Math.abs(Math.sin(time * 7.3 + i * 1.7))
       * (5 + hash2(i, 7, 3) * 7)) * u * pulse;
-    ctx.strokeStyle = i % 4 === 2 ? 'rgba(143,240,212,.95)' : 'rgba(255,196,118,.95)';
+    ctx.strokeStyle = i % 4 === 2 ? 'rgba(214,178,106,.42)' : 'rgba(255,196,118,.46)';   // v52: a voice, not a barcode
     ctx.lineWidth = 2.6 * u;
     ctx.beginPath();
     ctx.moveTo(bx, headY - bh / 2);
@@ -6347,11 +7571,30 @@ function drawTowerCall(ctx, w, h, game, event) {
   ctx.stroke();
 
   ctx.textAlign = 'left';
-  ctx.fillStyle = CREAM;
-  ctx.font = `italic bold ${18 * u}px ${SERIF}`;
-  lines.forEach((text, i) => {
-    ctx.fillText(text, x + 15 * u, y + (54 + i * 23) * u);
-  });
+  if (event.headline) {
+    /* v58: an approach call is one fact, so it gets one line big
+       enough to survive the tile -- the wind, falling, in the same
+       figures the warning plate is subtracting from. The full
+       sentence was eighteen-pixel italic, which at 256 wide is a
+       grey smudge pretending to be dialogue; the clearance keeps
+       the line under it, and the controller's portrait above still
+       says a person is talking. */
+    ctx.lineJoin = 'round';
+    fitFont(ctx, event.headline, pw - 28 * u, 31 * u, '900', SANS);
+    ctx.strokeStyle = 'rgba(8,10,26,.9)'; ctx.lineWidth = 4 * u;
+    ctx.strokeText(event.headline, x + 15 * u, y + 59 * u);
+    ctx.fillStyle = '#fff3da';
+    ctx.fillText(event.headline, x + 15 * u, y + 59 * u);
+    ctx.font = `900 ${16.5 * u}px ${SANS}`;
+    ctx.fillStyle = '#e0c48c';
+    ctx.fillText(event.sub || '', x + 15 * u, y + 84 * u);
+  } else {
+    ctx.fillStyle = 'rgba(255,240,211,.90)';
+    ctx.font = `italic bold ${18 * u}px ${SERIF}`;
+    lines.forEach((text, i) => {
+      ctx.fillText(text, x + 15 * u, y + (54 + i * 23) * u);
+    });
+  }
   ctx.restore();
 }
 
@@ -6380,14 +7623,6 @@ function drawApproachCall(ctx, w, h, game, approach) {
   const shear = approach.shearKt || 0;
 
   if (shear > 2.5) {
-    const sink = Math.max(0, Math.round(-plane.verticalSpeed * 196.85 / 10) * 10);
-    /* The speed error comes off the aeroplane, not the approach
-       cache (v40). The big figure below is her actual speed, and
-       "3 KT SLOW" only earns its place under it if the two are the
-       same subtraction -- 61 against the 64 Vref -- rather than a
-       stored error that could drift a knot from the dial. */
-    const err = Math.round(plane.speed - (approach.vRefKt || 64));
-    const speedWord = err < 0 ? `${-err} KT SLOW` : err > 0 ? `${err} KT FAST` : 'ON SPEED';
     const title = `WINDSHEAR  −${Math.round(shear)} KT  ·  ADD POWER`;
     ctx.save();
     /* The plate grows a storey (v40), because a warning you have
@@ -6426,9 +7661,9 @@ function drawApproachCall(ctx, w, h, game, approach) {
        tags outboard, so the gap over the far threshold actually
        gets wider while the warning gets bigger. The bottom edge
        stays where v48 left it; the vanishing point keeps its air. */
-    const pw = 556 * u;
-    const ph = 52 * u;
-    const x = w * 0.5 - pw / 2, y = h * 0.021;
+    const pw = 648 * u;   // v75d: the tags are gone, the sentence takes the sky
+    const ph = 54 * u;    // v76d: six pixels back, the figures below need them
+    const x = w * 0.5 - pw / 2, y = h * 0.008;
     const pulse = 0.72 + 0.28 * Math.sin(time * 6.5);
     ctx.shadowColor = 'rgba(3,5,14,.8)';
     ctx.shadowBlur = 16 * u;
@@ -6465,60 +7700,56 @@ function drawApproachCall(ctx, w, h, game, approach) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
-    fitFont(ctx, title, pw - 104 * u, 33 * u, '900', SANS);
+    fitFont(ctx, title, pw - 100 * u, 40 * u, '900', SANS);
     ctx.strokeStyle = 'rgba(30,6,12,.9)';
     ctx.lineWidth = 4.5 * u;
     ctx.strokeText(title, w * 0.5, y + ph / 2 + 1 * u);
     ctx.fillStyle = '#fff6e0';
     ctx.fillText(title, w * 0.5, y + ph / 2 + 1 * u);
-    /* The figures, demoted to tags. Each hangs from the plate on two
-       short brass links the way a workshop would hang a placard,
-       speed under the left jewel and sink under the right, and the
-       gap between them is wider than the runway is at the far end
-       -- deliberately, because that gap is the picture now. The
-       sink's arrow stays drawn rather than typed, for the same
-       reason it always was: a fallback glyph is whatever shape the
-       system font felt like. */
-    const tag = (cx, text, arrow) => {
-      const tw = 168 * u, th = 31 * u;
-      const tx = cx - tw / 2, ty = y + ph + 7 * u;
-      ctx.strokeStyle = 'rgba(220,180,115,.85)';
-      ctx.lineWidth = 2 * u;
-      for (const ox of [-tw * 0.32, tw * 0.32]) {
-        ctx.beginPath();
-        ctx.moveTo(cx + ox, y + ph - 1 * u); ctx.lineTo(cx + ox, ty + 2 * u);
-        ctx.stroke();
-      }
-      ctx.shadowColor = 'rgba(3,5,14,.75)';
-      ctx.shadowBlur = 8 * u; ctx.shadowOffsetY = 3 * u;
-      const tg = ctx.createLinearGradient(tx, ty, tx, ty + th);
-      tg.addColorStop(0, 'rgba(104,22,33,.97)');
-      tg.addColorStop(1, 'rgba(66,14,26,.97)');
-      ctx.fillStyle = tg;
-      roundRect(ctx, tx, ty, tw, th, 7 * u); ctx.fill();
-      ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
-      ctx.strokeStyle = 'rgba(255,220,170,.85)';
-      ctx.lineWidth = 1.6 * u;
-      roundRect(ctx, tx, ty, tw, th, 7 * u); ctx.stroke();
-      const shift = arrow ? 9 * u : 0;
-      fitFont(ctx, text, tw - 18 * u - shift * 2, 18.5 * u, '900', SANS);
-      ctx.strokeStyle = 'rgba(30,6,12,.9)';
-      ctx.lineWidth = 3 * u;
-      ctx.strokeText(text, cx + shift, ty + th / 2 + 0.5 * u);
-      ctx.fillStyle = '#ffd08a';
-      ctx.fillText(text, cx + shift, ty + th / 2 + 0.5 * u);
-      if (arrow) {
-        const ax = tx + 15 * u, ay = ty + th / 2;
-        ctx.strokeStyle = '#ffb45e'; ctx.fillStyle = '#ffb45e';
-        ctx.lineWidth = 2.6 * u; ctx.lineCap = 'round';
-        ctx.beginPath(); ctx.moveTo(ax, ay - 6.5 * u); ctx.lineTo(ax, ay + 2 * u); ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(ax - 4.5 * u, ay + 1 * u); ctx.lineTo(ax + 4.5 * u, ay + 1 * u);
-        ctx.lineTo(ax, ay + 7.5 * u); ctx.closePath(); ctx.fill();
-      }
-    };
-    tag(x + 76 * u, `${Math.round(plane.speed)} KT · ${speedWord}`, false);
-    tag(x + pw - 76 * u, `${sink} FT/MIN`, true);
+    /* v75d: the hanging tags are gone. Speed and sink now live in
+       drums on their own dials -- 61 KT under the needle that's
+       three knots the wrong side of the Vref bug, the sink at the
+       foot of the variometer -- and the glass the tags stood in is
+       sky, sea and the far threshold again, the whole width of it.
+       The plate keeps the one thing no dial can say.
+
+       v76d: one figure strip comes back, because the drums alone
+       didn't survive the tile -- at 256 the warning said WINDSHEAR
+       and the aeroplane's actual state, three knots slow and
+       sinking 630, was two dials' worth of squinting. Not the old
+       pair of tags out in the glass: a single enamel tab screwed
+       to the plate's lower edge, centre, the two measured numbers
+       in one line of type big enough to keep its digits small.
+       Both are read live -- speedErrorKt against Vref from the
+       approach state, the sink converted exactly the way the
+       variometer drum converts it -- so the tab can never tell a
+       different story from the needles under it. The plate moved
+       up and slimmed to pay for it; the tab's lower edge stops
+       short of the far threshold, which keeps its vanishing point. */
+    const errKt = Math.round(approach.speedErrorKt
+      ?? (plane.speed - (approach.vRefKt || 64)));
+    const fpm = Math.round(plane.verticalSpeed * 196.85 / 10) * 10;
+    const figures = `${errKt < 0 ? '\u2212' : errKt > 0 ? '+' : ''}${Math.abs(errKt)} KT`
+      + `  \u00b7  ${fpm <= 0 ? 'SINKING' : 'CLIMBING'} ${Math.abs(fpm)}`;
+    const tw2 = 360 * u, th2 = 36 * u;
+    const tx2 = w * 0.5 - tw2 / 2, ty2 = y + ph - 5 * u;
+    ctx.shadowColor = 'rgba(3,5,14,.8)';
+    ctx.shadowBlur = 10 * u; ctx.shadowOffsetY = 4 * u;
+    const tab = ctx.createLinearGradient(tx2, ty2, tx2, ty2 + th2);
+    tab.addColorStop(0, '#2a1420');
+    tab.addColorStop(1, '#160a12');
+    ctx.fillStyle = tab;
+    roundRect(ctx, tx2, ty2, tw2, th2, 8 * u); ctx.fill();
+    ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    ctx.strokeStyle = 'rgba(255,196,140,.95)'; ctx.lineWidth = 2 * u;
+    roundRect(ctx, tx2, ty2, tw2, th2, 8 * u); ctx.stroke();
+    for (const sx of [tx2 + 11 * u, tx2 + tw2 - 11 * u]) screw(ctx, sx, ty2 + th2 / 2, 2.4 * u, 0.7);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    fitFont(ctx, figures, tw2 - 44 * u, 26 * u, '900', SANS);
+    ctx.strokeStyle = 'rgba(10,4,8,.9)'; ctx.lineWidth = 3.5 * u; ctx.lineJoin = 'round';
+    ctx.strokeText(figures, w * 0.5, ty2 + th2 / 2 + 1 * u);
+    ctx.fillStyle = '#ffd98f';
+    ctx.fillText(figures, w * 0.5, ty2 + th2 / 2 + 1 * u);
     ctx.restore();
   }
 
@@ -6540,7 +7771,11 @@ function drawApproachCall(ctx, w, h, game, approach) {
     : (approach.distanceM || 9999) < 560
       ? `“Aurora Seven, wind ${from} at ${kt}. Runway 01, cleared to land.”`
       : null;
-  if (call) drawTowerCall(ctx, w, h, game, { age: 1, quality: 1, call });
+  if (call) drawTowerCall(ctx, w, h, game, {
+    age: 1, quality: 1, call,
+    headline: shear > 2.5 ? `WIND ${from} · ${above} \u2192 ${kt} KT` : `WIND ${from} · ${kt} KT`,
+    sub: shear > 2.5 ? 'RUNWAY 01 IS YOURS' : 'RUNWAY 01 · CLEARED TO LAND',
+  });
 }
 
 /* The autopilot handing the aeroplane back, in this seat (v42).
@@ -6679,7 +7914,7 @@ function drawCockpitNotices(ctx, w, h, game, ringPass = null) {
      second after a ring is news the pilot needs, and the celebration
      doesn't outrank the mail. */
   const raw = mission?.toastTimer > 0 ? mission.toast : '';
-  const toast = ringPass && /RING/i.test(raw || '') ? '' : raw;
+  const toast = ringPass && /LANTERN GATE|RING/i.test(raw || '') ? '' : raw;
   /* The windshear plate owns the header while it's up. A predictor
      line under it would be two voices at once, and the quieter one
      is never the one that matters on short final. The handover is

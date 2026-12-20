@@ -26,186 +26,124 @@ import {
   missOpportunity, updateCombo,
 } from './missions.js';
 
-export const MAP_W_M = 4400;
-export const MAP_H_M = 3200;
-const FT_PER_M = 3.28084;
-const KT_PER_MS = 1.94384;
-const G = 9.81;
+/* The systems first, the tables they read further down: this file
+ * is ordered so its opening declarations are the work it does. */
 
-/* One floatplane, described once. Every limit the warnings, the
- * autopilot and the landing grader use comes from here, so the game
- * can't warn about a stall at one speed and fly it at another. */
-export const AIRCRAFT = {
-  stallKt: 46,          // straight, level, undamaged
-  warnAoa: 13.6,
-  stallAoa: 16,
-  recoverAoa: 13.2,     // hysteresis: unstalling takes a real nose-down
-  vneKt: 128,
-  vRefKt: 64,
-  maxG: 1.9,
-  cruiseKt: 90,
-  stripLengthM: 420,
-  stripHalfWidthM: 52,
-};
-
-const deg = (r) => r * 180 / Math.PI;
-const rad = (d) => d * Math.PI / 180;
-export const chartToWorld = ([x, y]) => ({ x: x * MAP_W_M, y: y * MAP_H_M });
-
-/* Deterministic weather. Gusts built from sines replay identically in
- * a test and in the browser, which Math.random weather never would. */
-const noise1 = (t, seed = 0) => Math.sin(t * 1.7 + seed) * 0.55
-  + Math.sin(t * 4.3 + seed * 2.1) * 0.30 + Math.sin(t * 11.1 + seed * 0.7) * 0.15;
-
-export function bearingTo(fromX, fromY, toX, toY) {
-  return (deg(Math.atan2(toX - fromX, -(toY - fromY))) + 360) % 360;
-}
-
-/* ------------------------------------------------------------------ */
-/* State                                                               */
-/* ------------------------------------------------------------------ */
-
-export function createPhysicsState(route = null) {
-  return {
-    clock: 0,
-    route,
-    /* Aerodynamics, mirrored onto the plane each step for the
-       renderer and instruments, which already read plane.stall. */
-    aoa: 4, loadFactor: 1, stallSpeedKt: AIRCRAFT.stallKt,
-    stalled: false, stallDepth: 0, buffet: 0, spin: 0, wingDrop: 1,
-    controlAuthority: 1, groundSpeedKt: 0, trackDeg: 0, aglFt: 0,
-    terrainFt: 0, verticalAirMs: 0,
-    shake: { x: 0, y: 0, roll: 0 },
-    disturb: { bank: 0, pitch: 0 },
-    engine: { rpm: 0.65, power: 0.65, starved: false, sputter: 0 },
-    wind: {
-      xMs: 0, yMs: 0, fromDeg: 0, speedKt: 0, gustKt: 0,
-      headwindKt: 0, crosswindKt: 0, shearKt: 0, inShear: false,
-      turbulence: 0, ridgeMs: 0,
-    },
-    /* Navigation and cues the HUD draws but doesn't compute. */
-    nav: null, ringNav: null, drop: null, approach: null,
-    fuel: { burnPerMin: 0, enduranceSec: 0, neededSec: 0, reserveSec: 0, state: 'ok' },
-    warnings: [],
-    parcel: { status: 'armed', x: 0, y: 0, altM: 0, vx: 0, vy: 0, vz: 0, age: 0, timer: 0 },
-    attemptsHere: 0,
-    ringsTaken: [],
-    prev: null,                 // last position, for gate crossings
-    ground: null,               // {kind, phase, timer, surfaceFt}
-    bounces: 0,
-    approachTrack: { time: 0, stableTime: 0, established: false, handedBack: false },
-    autopilotMode: 'cruise',
-    warned: {}, burnAvg: null,                 // one-shot event latches (fuel, night, shear)
-    lastEvent: null,
-    // Kept names from the first physics state, still meaningful:
-    landing: false, crashed: false, waterTimer: 0,
-  };
-}
-
-/* Initialization, not the departure. This resets the simulation and
- * parks her airborne off the home quay, pointed at the first stop
- * with the tanks the route allows, so the briefing has a live
- * aeroplane behind it and every derived number it prints is real.
- * No route is flown from here: main.js's beginDeparture() puts her
- * back on the water lane south of the quay, already taxiing at
- * fourteen knots, and the ground state below flies the whole run —
- * through the hump, on the step past fifty, off at sixty-three.
- * That water start was worth building. A floatplane game that skips
- * the floats has skipped the point. */
-export function startFlight(plane, mission, state) {
-  const home = chartToWorld(HOME);
-  const first = chartToWorld(mission.route.deliveries[0].slice(1, 3));
-  Object.assign(state, createPhysicsState(mission.route));
-  plane.x = home.x; plane.y = home.y;
-  plane.heading = bearingTo(home.x, home.y, first.x, first.y);
-  plane.altitude = 640; plane.speed = 78; plane.throttle = 0.68;
-  plane.bank = 0; plane.pitch = 3; plane.verticalSpeed = 1.5;
-  plane.fuel = mission.route.startFuel ?? 1;
-  plane.damage = 0; plane.parcel = true; plane.grounded = false;
-  plane.stall = false; plane.autopilot = true;
-  state.prev = { x: plane.x, y: plane.y, altitude: plane.altitude };
+export function stepFlight(plane, mission, state, controls, dt) {
+  const events = [];
+  let left = Math.min(dt, 0.1);
+  while (left > 0.0001) {
+    const h = Math.min(left, 1 / 60);
+    left -= h;
+    substep(plane, mission, state, controls, h, events);
+    if (mission.failed || mission.complete) break;
+  }
   refreshDerived(plane, mission, state);
-  return plane;
+  if (events.length) state.lastEvent = events[events.length - 1];
+  return events;
 }
 
-/* ------------------------------------------------------------------ */
-/* Terrain                                                             */
-/* ------------------------------------------------------------------ */
-
-/* The chart's fixed geography, matching what the HUD paints: the
- * volcano north-west, low outer islets, home in the south-west. Route
- * islands join them at their true coordinates, each with the pad at
- * its published elevation and a hill standing behind the village —
- * low passes are accurate, and the hill is why they aren't free. */
-const SCENERY = [
-  [0.18, 0.19, 880, 460], [0.145, 0.50, 300, 240], [0.58, 0.135, 260, 230],
-  [0.94, 0.14, 200, 190], [0.92, 0.83, 240, 220], [0.66, 0.905, 180, 200],
-  [0.47, 0.875, 140, 170], [HOME[0], HOME[1], 120, 260],
-];
-const islandCache = new WeakMap();
-
-function islands(route) {
-  if (!route) return SCENERY;
-  if (islandCache.has(route)) return islandCache.get(route);
-  const list = SCENERY.map(([x, y, peak, r]) => ({ ...chartToWorld([x, y]), peak, r }));
-  for (const [, x, y, padFt = 50] of route.deliveries) {
-    const c = chartToWorld([x, y]);
-    list.push({ ...c, peak: padFt + 25, r: 300 });
-    list.push({ x: c.x - 270, y: c.y - 190, peak: padFt + 230, r: 200 });
-  }
-  islandCache.set(route, list);
-  return list;
+function collectWarnings(plane, mission, state) {
+  const out = [];
+  const add = (id, level, label) => out.push({ id, level, label });
+  if (state.stalled) add('stall', 3, state.spin > 0.35 ? 'SPIN — NOSE DOWN' : 'STALL — NOSE DOWN');
+  else if (plane.stall) add('buffet', 2, 'STALL WARNING');
+  if (state.engine.starved) add('engine', 3, 'ENGINE OUT — GLIDE');
+  else if (state.fuel.state === 'critical') add('fuel', 2, 'FUEL WON\'T MAKE THE ROUTE');
+  else if (plane.fuel < 0.16 || state.fuel.state === 'tight') add('fuel', 1, 'FUEL LOW');
+  if (state.wind.inShear && state.approach?.phase !== 'enroute') add('shear', 2, 'WINDSHEAR ON FINAL');
+  if (plane.speed > AIRCRAFT.vneKt) add('vne', 2, 'OVERSPEED');
+  if (!state.ground && state.aglFt < 220 && plane.verticalSpeed < -3.5
+    && state.approach?.phase !== 'flare') add('terrain', 2, 'SINKING AT THE GROUND');
+  if (plane.damage > 0.55) add('damage', 2, 'AIRFRAME HURT');
+  else if (plane.damage > 0.25) add('damage', 1, 'DAMAGE — FLY GENTLY');
+  const left = mission.route.duration - mission.elapsed;
+  if (left < 60 && !mission.complete) add('night', left < 25 ? 2 : 1, 'THE LIGHT IS GOING');
+  if (mission.combo >= 2 && mission.comboTimer < 6) add('combo', 0, 'COMBO FADING');
+  return out.sort((a, b) => b.level - a.level);
 }
 
-/* Runway coordinates: along the strip in the landing direction (the
- * threshold sits at -length/2), across it positive to the right.
- * Landing, guidance, terrain flattening and the grader all share this
- * frame, so they can't disagree about where the strip is. */
-export function runwayFrame(route) {
-  const c = chartToWorld(route.runway);
-  const h = rad(RUNWAY_HEADING);
+export function predictDrop(plane, mission, state) {
+  const target = currentObjective(mission);
+  if (target.kind !== 'delivery') return null;
+  const p = parcelFromPlane(plane, state);
+  let seconds = 0;
+  while (seconds < 30 && !parcelStep(p, state.wind, 0.08, mission.route)) seconds += 0.08;
+  const missM = Math.hypot(p.x - target.x, p.y - target.y);
+  const distM = Math.hypot(target.x - plane.x, target.y - plane.y);
+  /* "Now" means the predicted crate lands well inside the village;
+   * the window is generous at low height and a knife-edge from high
+   * up, because the fall — and the weather in it — is longer. */
   return {
-    cx: c.x, cy: c.y,
-    dirX: Math.sin(h), dirY: -Math.cos(h),
-    rightX: Math.cos(h), rightY: Math.sin(h),
-    thresholdX: c.x - Math.sin(h) * AIRCRAFT.stripLengthM / 2,
-    thresholdY: c.y + Math.cos(h) * AIRCRAFT.stripLengthM / 2,
-    elevation: route.runwayElevation ?? 40,
+    target: target.name, distanceM: distM, predictedMissM: missM,
+    fallSec: seconds, impactX: p.x, impactY: p.y,
+    window: missM <= 50 ? 'now' : missM <= DELIVERY_RADIUS_M ? 'close'
+      : distM < 900 ? 'line-up' : 'far',
+    aglFt: plane.altitude - target.elevation,
   };
 }
 
-export function runwayCoords(route, x, y) {
-  const f = runwayFrame(route);
-  const dx = x - f.cx; const dy = y - f.cy;
+/* Graded on what a check pilot would write down: the sink at contact,
+ * the speed, where on the strip and how far off its centreline, the
+ * track against the strip, the bank, and whether the approach that
+ * produced it was stable or salvaged. Pure, so the tests can land the
+ * aeroplane a hundred ways without flying any of them. */
+export function gradeLanding(m) {
+  const band = (v, good, bad) => clamp(1 - (Math.abs(v) - good) / (bad - good), 0, 1);
+  const parts = {
+    sink: band(m.sinkMs, 0.7, 3.6),
+    speed: band(m.speedKt - 62, 4, 20),
+    centreline: band(m.crossM, 6, 48),
+    touchdown: band(m.alongM + 95, 42, 205),
+    alignment: band(m.trackErrorDeg, 4, 22),
+    bank: band(m.bankDeg, 4, 18),
+    stability: clamp(m.stableFraction ?? 1, 0, 1),
+  };
+  const quality = clamp(
+    parts.sink * 0.30 + parts.speed * 0.18 + parts.centreline * 0.15
+    + parts.touchdown * 0.14 + parts.alignment * 0.10 + parts.bank * 0.06
+    + parts.stability * 0.07 - (m.bounces || 0) * 0.16, 0, 1);
+  const grade = quality >= 0.90 ? 'S' : quality >= 0.78 ? 'A'
+    : quality >= 0.62 ? 'B' : quality >= 0.45 ? 'C' : 'D';
+  const label = { S: 'GREASER', A: 'SMOOTH ARRIVAL', B: 'SAFE LANDING', C: 'FIRM ARRIVAL', D: 'THE STRIP CAUGHT YOU' }[grade];
+  return { quality, grade, label, parts, ...m };
+}
+
+/* Fuel pressure isn't the gauge, it's the gauge against the rest of
+ * the route: remaining legs at the ground speed you're making, a
+ * circuit and a go-around held in reserve, and the burn your right
+ * hand is currently asking for. Full throttle can turn "plenty" into
+ * "land for fuel" two stops before the needle looks frightening. */
+export function fuelProjection(plane, mission, state) {
+  const points = [];
+  for (let i = mission.deliveries; i < mission.route.deliveries.length; i++) {
+    points.push(chartToWorld(mission.route.deliveries[i].slice(1, 3)));
+  }
+  const f = runwayFrame(mission.route);
+  points.push({ x: f.thresholdX, y: f.thresholdY });
+  let distanceM = 0; let px = plane.x; let py = plane.y;
+  for (const p of points) { distanceM += Math.hypot(p.x - px, p.y - py); px = p.x; py = p.y; }
+  const burn = state.burnAvg ?? fuelBurnPerSec(plane);
+  const cruiseBurn = 0.0015 + 0.0050 * 0.68 ** 2;
+  const planningMs = clamp(state.groundSpeedKt / KT_PER_MS, 39, 50);
+  const circuitSec = 38;   // the circuit and one go-around, held in reserve
+  const neededSec = distanceM / planningMs + points.length * 7 + circuitSec;
+  // A climb at full throttle shouldn't declare an emergency, and a
+  // whole route flown that way should: blend the two burns.
+  const enduranceSec = plane.fuel / (burn * 0.7 + cruiseBurn * 0.3);
+  const reserveSec = enduranceSec - neededSec;
   return {
-    along: dx * f.dirX + dy * f.dirY,
-    cross: dx * f.rightX + dy * f.rightY,
-    frame: f,
+    burnPerMin: fuelBurnPerSec(plane) * 60, plannedBurnPerMin: burn * 60, enduranceSec, neededSec, reserveSec,
+    distanceM,
+    /* neededSec carries a circuit and a go-around the pilot may never fly, so
+     * a small negative reserve means the spare circuit is gone, not that the
+     * route is. Critical waits until the route itself doesn't fit, which is
+     * the claim the banner makes; the fuel bar's tick still shows the full
+     * reserve the plan wanted. */
+    state: plane.fuel <= 0 ? 'dry' : reserveSec < -circuitSec ? 'critical'
+      : reserveSec < 55 ? 'tight' : 'ok',
   };
 }
-
-export function terrainHeightAt(x, y, route) {
-  let h = 0;
-  for (const isle of islands(route)) {
-    const d = Math.hypot(x - isle.x, y - isle.y);
-    if (d < isle.r * 2.2) h = Math.max(h, isle.peak * Math.exp(-((d / isle.r) ** 2)));
-  }
-  if (route) {
-    /* Somebody graded the strip. Within the fence the ground is the
-       published elevation, blending back to the island outside it,
-       so short finals don't clip a mathematical hillside. */
-    const { along, cross, frame } = runwayCoords(route, x, y);
-    const inside = (1 - smoothstep(AIRCRAFT.stripLengthM / 2 + 40,
-      AIRCRAFT.stripLengthM / 2 + 220, Math.abs(along)))
-      * (1 - smoothstep(55, 190, Math.abs(cross)));
-    h = lerp(h, frame.elevation, clamp(inside, 0, 1));
-  }
-  return h;
-}
-
-/* ------------------------------------------------------------------ */
-/* Weather                                                             */
-/* ------------------------------------------------------------------ */
 
 /* Wind is a vector the ground track, the parcel and the landing all
  * share. It strengthens with height, gusts around its mean, lifts and
@@ -265,271 +203,6 @@ export function updateWind(state, time, plane, mission) {
   return w;
 }
 
-/* ------------------------------------------------------------------ */
-/* Objectives, navigation and the numbers the HUD will need            */
-/* ------------------------------------------------------------------ */
-
-export function currentObjective(mission, anticipated = false) {
-  const i = mission.deliveries + (anticipated ? 1 : 0);
-  if (i < mission.route.deliveries.length) {
-    const [name, x, y, padFt = 50] = mission.route.deliveries[i];
-    return { kind: 'delivery', index: i, name, ...chartToWorld([x, y]), elevation: padFt };
-  }
-  const f = runwayFrame(mission.route);
-  return {
-    kind: 'runway', index: mission.route.deliveries.length, name: 'RUNWAY 01',
-    x: f.thresholdX, y: f.thresholdY, elevation: f.elevation,
-  };
-}
-
-function navTo(plane, target, groundSpeedKt) {
-  const distanceM = Math.hypot(target.x - plane.x, target.y - plane.y);
-  const bearing = bearingTo(plane.x, plane.y, target.x, target.y);
-  const closureMs = Math.max(6, (groundSpeedKt / KT_PER_MS)
-    * Math.cos(rad(angleDelta(plane.heading, bearing))));
-  return {
-    ...target, distanceM, bearing,
-    bearingError: angleDelta(plane.heading, bearing),
-    etaSec: distanceM / closureMs,
-    distanceNm: distanceM / 1852,
-  };
-}
-
-/* Everything derived rather than integrated, in one place. The main
- * loop calls this after each step, and screenshot staging calls it
- * once, so a staged frame's wind, navigation and fuel projection are
- * computed by the same code that computes a live one's. */
-export function refreshDerived(plane, mission, state) {
-  state.route = mission.route;
-  updateWind(state, mission.elapsed, plane, mission);
-  state.terrainFt = terrainHeightAt(plane.x, plane.y, mission.route);
-  state.aglFt = plane.altitude - state.terrainFt;
-  updateTrack(plane, state);
-  state.nav = navTo(plane, currentObjective(mission), state.groundSpeedKt);
-
-  let best = null;
-  mission.route.rings.forEach(([x, y, altFt], i) => {
-    if (state.ringsTaken[i]) return;
-    const n = navTo(plane, { kind: 'ring', index: i, name: `RING ${i + 1}`, ...chartToWorld([x, y]), altitude: altFt }, state.groundSpeedKt);
-    n.altitudeErrorFt = altFt - plane.altitude;
-    if (!best || n.distanceM < best.distanceM) best = n;
-  });
-  state.ringNav = best;
-  mission.activeRing = best ? best.index : mission.route.rings.length - 1;
-
-  state.drop = state.nav.kind === 'delivery' && state.parcel.status === 'armed'
-    ? predictDrop(plane, mission, state) : null;
-  state.approach = approachState(plane, mission, state);
-  state.fuel = fuelProjection(plane, mission, state);
-  state.warnings = collectWarnings(plane, mission, state);
-  /* Mirrors for the renderer, which shouldn't need the physics state
-   * threaded through every drawing call to shake a stalling wing. */
-  plane.mapX = plane.x / MAP_W_M; plane.mapY = plane.y / MAP_H_M;
-  plane.aoa = state.aoa; plane.buffet = state.buffet;
-  plane.gLoad = state.loadFactor; plane.shake = state.shake;
-  plane.agl = state.aglFt; plane.groundSpeed = state.groundSpeedKt;
-  return state;
-}
-
-/* Ground track from airspeed plus wind, recomputed wherever a
- * decision depends on it — the landing grader must never judge a
- * touchdown by last frame's track. */
-export function updateTrack(plane, state) {
-  const h = rad(plane.heading);
-  const airMs = plane.speed / KT_PER_MS;
-  const gx = Math.sin(h) * airMs + state.wind.xMs;
-  const gy = -Math.cos(h) * airMs + state.wind.yMs;
-  state.groundSpeedKt = Math.hypot(gx, gy) * KT_PER_MS;
-  state.trackDeg = (deg(Math.atan2(gx, -gy)) + 360) % 360;
-  return state;
-}
-
-export function approachState(plane, mission, state) {
-  const { along, cross, frame } = runwayCoords(mission.route, plane.x, plane.y);
-  const toThreshold = Math.hypot(frame.thresholdX - plane.x, frame.thresholdY - plane.y);
-  const glideFt = frame.elevation + Math.max(0, -along - AIRCRAFT.stripLengthM / 2) * 0.33;
-  const h = rad(RUNWAY_HEADING);
-  return {
-    distanceM: toThreshold, alongM: along, crossM: cross,
-    glidepathFt: glideFt, deviationFt: plane.altitude - glideFt,
-    vRefKt: AIRCRAFT.vRefKt, speedErrorKt: plane.speed - AIRCRAFT.vRefKt,
-    headwindKt: -(state.wind.xMs * Math.sin(h) - state.wind.yMs * Math.cos(h)) * KT_PER_MS,
-    crosswindKt: (state.wind.xMs * Math.cos(h) + state.wind.yMs * Math.sin(h)) * KT_PER_MS,
-    shearKt: state.wind.shearKt,
-    established: state.approachTrack.established,
-    phase: allDelivered(mission)
-      ? (toThreshold > 1100 ? 'joining' : plane.altitude < frame.elevation + 90 ? 'flare' : 'final')
-      : 'enroute',
-    stableFraction: state.approachTrack.time > 1
-      ? state.approachTrack.stableTime / state.approachTrack.time : 1,
-  };
-}
-
-/* Fuel pressure isn't the gauge, it's the gauge against the rest of
- * the route: remaining legs at the ground speed you're making, a
- * circuit and a go-around held in reserve, and the burn your right
- * hand is currently asking for. Full throttle can turn "plenty" into
- * "land for fuel" two stops before the needle looks frightening. */
-export function fuelProjection(plane, mission, state) {
-  const points = [];
-  for (let i = mission.deliveries; i < mission.route.deliveries.length; i++) {
-    points.push(chartToWorld(mission.route.deliveries[i].slice(1, 3)));
-  }
-  const f = runwayFrame(mission.route);
-  points.push({ x: f.thresholdX, y: f.thresholdY });
-  let distanceM = 0; let px = plane.x; let py = plane.y;
-  for (const p of points) { distanceM += Math.hypot(p.x - px, p.y - py); px = p.x; py = p.y; }
-  const burn = state.burnAvg ?? fuelBurnPerSec(plane);
-  const cruiseBurn = 0.0015 + 0.0050 * 0.68 ** 2;
-  const planningMs = clamp(state.groundSpeedKt / KT_PER_MS, 39, 50);
-  const circuitSec = 38;   // the circuit and one go-around, held in reserve
-  const neededSec = distanceM / planningMs + points.length * 7 + circuitSec;
-  // A climb at full throttle shouldn't declare an emergency, and a
-  // whole route flown that way should: blend the two burns.
-  const enduranceSec = plane.fuel / (burn * 0.7 + cruiseBurn * 0.3);
-  const reserveSec = enduranceSec - neededSec;
-  return {
-    burnPerMin: fuelBurnPerSec(plane) * 60, plannedBurnPerMin: burn * 60, enduranceSec, neededSec, reserveSec,
-    distanceM,
-    /* v36 QA flew all three routes and found the Dawn Run with the
-       spare crate opening at 88% tanks under a red "FUEL WON'T MAKE
-       THE ROUTE" — then landing with a quarter of the fuel still
-       aboard. The projection wasn't wrong about the margin; the
-       label was. neededSec carries a circuit and a go-around the
-       pilot may never fly, so a small negative reserve means the
-       spare circuit is gone, not that the route is. Critical now
-       waits until the route itself doesn't fit, which is the claim
-       the banner actually makes; everything above that is tight,
-       and the fuel bar's tick still shows the full reserve the
-       plan wanted. */
-    state: plane.fuel <= 0 ? 'dry' : reserveSec < -circuitSec ? 'critical'
-      : reserveSec < 55 ? 'tight' : 'ok',
-  };
-}
-
-function fuelBurnPerSec(plane) {
-  if (plane.fuel <= 0) return 0;
-  const leak = plane.damage > 0.35 ? (plane.damage - 0.35) * 0.0016 : 0;
-  return 0.0015 + 0.0050 * clamp(plane.throttle, 0, 1) ** 2 + leak;
-}
-
-function collectWarnings(plane, mission, state) {
-  const out = [];
-  const add = (id, level, label) => out.push({ id, level, label });
-  if (state.stalled) add('stall', 3, state.spin > 0.35 ? 'SPIN — NOSE DOWN' : 'STALL — NOSE DOWN');
-  else if (plane.stall) add('buffet', 2, 'STALL WARNING');
-  if (state.engine.starved) add('engine', 3, 'ENGINE OUT — GLIDE');
-  else if (state.fuel.state === 'critical') add('fuel', 2, 'FUEL WON\'T MAKE THE ROUTE');
-  else if (plane.fuel < 0.16 || state.fuel.state === 'tight') add('fuel', 1, 'FUEL LOW');
-  if (state.wind.inShear && state.approach?.phase !== 'enroute') add('shear', 2, 'WINDSHEAR ON FINAL');
-  if (plane.speed > AIRCRAFT.vneKt) add('vne', 2, 'OVERSPEED');
-  if (!state.ground && state.aglFt < 220 && plane.verticalSpeed < -3.5
-    && state.approach?.phase !== 'flare') add('terrain', 2, 'SINKING AT THE GROUND');
-  if (plane.damage > 0.55) add('damage', 2, 'AIRFRAME HURT');
-  else if (plane.damage > 0.25) add('damage', 1, 'DAMAGE — FLY GENTLY');
-  const left = mission.route.duration - mission.elapsed;
-  if (left < 60 && !mission.complete) add('night', left < 25 ? 2 : 1, 'THE LIGHT IS GOING');
-  if (mission.combo >= 2 && mission.comboTimer < 6) add('combo', 0, 'COMBO FADING');
-  return out.sort((a, b) => b.level - a.level);
-}
-
-/* ------------------------------------------------------------------ */
-/* The autopilot the courier can lean on                               */
-/* ------------------------------------------------------------------ */
-
-/* A real, limited autopilot: it produces stick and throttle demands
- * and flies through the same aerodynamics you do, wind and all. It
- * holds a cruise height, descends for the village, climbs away while
- * a crate falls, and joins a proper final — then, once she's below
- * 185 ft above the strip, hands the aeroplane back, because the
- * landing is the part the log signs. Its objective is only ever the
- * next village or the runway, so it never climbs for a ring, and it
- * never touches the parcel winch either. */
-export function autopilotControls(plane, mission, state) {
-  const falling = state.parcel.status === 'falling';
-  let target = currentObjective(mission, falling);
-  let targetAlt; let targetKt = 88;
-  state.autopilotMode = 'cruise';
-
-  if (target.kind === 'delivery') {
-    const dist = Math.hypot(target.x - plane.x, target.y - plane.y);
-    const cruise = Math.max(920, target.elevation + 640);
-    const dropAlt = target.elevation + 470;
-    targetAlt = falling ? cruise : lerp(dropAlt, cruise, smoothstep(420, 950, dist));
-    targetKt = dist < 600 ? 78 : 92;
-    state.autopilotMode = falling ? 'climb-away' : dist < 650 ? 'drop-run' : 'cruise';
-    if (!falling && dist < 800) {
-      // The run lines up upwind of the pad, because the crate won't
-      // fall straight. Sixty per cent of the drift is enough to make
-      // the line a good one: the predictor shows what the wind will
-      // still do, and the release itself — the timing that decides a
-      // bullseye — was never the autopilot's to make. The rings above
-      // this line it simply never visits.
-      const fallSec = Math.max(2, (plane.altitude - target.elevation) / FT_PER_M / 20);
-      target = { ...target, x: target.x - state.wind.xMs * fallSec * 0.6,
-        y: target.y - state.wind.yMs * fallSec * 0.6 };
-    }
-  } else {
-    const f = runwayFrame(mission.route);
-    const track = state.approachTrack;
-    const fix = { x: f.thresholdX - f.dirX * 900, y: f.thresholdY - f.dirY * 900 };
-    const { along, cross } = runwayCoords(mission.route, plane.x, plane.y);
-    if (!track.established
-      && (Math.hypot(fix.x - plane.x, fix.y - plane.y) < 240
-        || (along < -320 && Math.abs(cross) < 210))) track.established = true;
-    if (!track.established && plane.altitude < f.elevation + 280
-      && Math.abs(cross) < 500 && along > -500) {
-      /* A missed approach climbs straight ahead first. Turning for
-       * the fix at float height is how aeroplanes meet islands. */
-      target = { ...target, x: f.cx + f.dirX * (along + 600),
-        y: f.cy + f.dirY * (along + 600), name: 'GO-AROUND' };
-      targetAlt = f.elevation + 430; targetKt = 84;
-      state.autopilotMode = 'go-around';
-    } else if (!track.established) {
-      target = { ...target, x: fix.x, y: fix.y, name: 'APPROACH FIX' };
-      targetAlt = f.elevation + 410; targetKt = 84;
-      state.autopilotMode = 'joining';
-    } else {
-      /* Aim at a point on the centreline ahead of the aeroplane, not
-       * at the threshold itself, so the intercept stays a gentle
-       * correction instead of a swerve that steepens as you close. */
-      const aimAlong = along + 310;   // always ahead, even over the strip
-      target = {
-        ...target,
-        x: f.cx + f.dirX * aimAlong, y: f.cy + f.dirY * aimAlong,
-      };
-      targetAlt = state.approach?.glidepathFt ?? f.elevation + 300;
-      targetKt = AIRCRAFT.vRefKt + 4;
-      state.autopilotMode = 'final';
-    }
-  }
-
-  const error = angleDelta(plane.heading, bearingTo(plane.x, plane.y, target.x, target.y));
-  const bank = clamp(error / 16, -1, 1);
-  const dAlt = targetAlt - plane.altitude;
-  /* Pitch flies a climb rate, not a height error: on final the
-     glidepath itself is falling at four metres a second, so a
-     controller without that feedforward rides 150 ft high all the
-     way to a very long landing. */
-  const glideFeed = state.autopilotMode === 'final'
-    ? -Math.max(24, state.groundSpeedKt / KT_PER_MS) * 0.101 : 0;
-  let desiredVs = glideFeed + clamp((dAlt / FT_PER_M) / 11, -4.5, 5);
-  if (plane.speed < 68) desiredVs = Math.min(desiredVs, 1.6);
-  const pitch = clamp(desiredVs * 0.115 + (desiredVs - plane.verticalSpeed) * 0.17, -1, 1);
-  // Throttle flies the speed and pays for the climb being asked for;
-  // on a steep final that arithmetic correctly arrives at idle.
-  const wanted = clamp(0.52 + (targetKt - plane.speed) * 0.028 + desiredVs * 0.045, 0.06, 0.97);
-  return {
-    bank, pitch,
-    throttle: clamp((wanted - plane.throttle) * 4, -1, 1),
-    target, targetAlt, targetKt,
-  };
-}
-
-/* ------------------------------------------------------------------ */
-/* Aerodynamics                                                        */
-/* ------------------------------------------------------------------ */
-
 /* The wing has to make lift equal to weight times the load factor,
  * and lift grows with speed squared — so the angle of attack it needs
  * is set by n/V², which is why a steep turn or a hard pull can stall
@@ -539,7 +212,7 @@ export function autopilotControls(plane, mission, state) {
  * started as a warning becomes the whole airframe shaking. Recovery
  * needs the angle back under 13°, which in practice means the nose
  * goes down first and the throttle helps afterwards. */
-function aerodynamics(plane, mission, state, controls, dt) {
+function aerodynamicsWithStallAndSpin(plane, mission, state, controls, dt) {
   const events = [];
   const V = Math.max(18, plane.speed);
   const bankRad = rad(clamp(plane.bank, -55, 55));
@@ -664,9 +337,371 @@ function aerodynamics(plane, mission, state, controls, dt) {
   return events;
 }
 
-/* ------------------------------------------------------------------ */
-/* Parcels                                                             */
-/* ------------------------------------------------------------------ */
+/* A real, limited autopilot: it produces stick and throttle demands
+ * and flies through the same aerodynamics you do, wind and all. It
+ * holds a cruise height, descends for the village, climbs away while
+ * a crate falls, and joins a proper final — then, once she's below
+ * 185 ft above the strip, hands the aeroplane back, because the
+ * landing is the part the log signs. Its objective is only ever the
+ * next village or the runway, so it never climbs for a ring, and it
+ * never touches the parcel winch either. */
+export function autopilotControls(plane, mission, state) {
+  const falling = state.parcel.status === 'falling';
+  let target = currentObjective(mission, falling);
+  let targetAlt; let targetKt = 88;
+  state.autopilotMode = 'cruise';
+
+  if (target.kind === 'delivery') {
+    const dist = Math.hypot(target.x - plane.x, target.y - plane.y);
+    const cruise = Math.max(920, target.elevation + 640);
+    const dropAlt = target.elevation + 470;
+    targetAlt = falling ? cruise : lerp(dropAlt, cruise, smoothstep(420, 950, dist));
+    targetKt = dist < 600 ? 78 : 92;
+    state.autopilotMode = falling ? 'climb-away' : dist < 650 ? 'drop-run' : 'cruise';
+    if (!falling && dist < 800) {
+      // The run lines up upwind of the pad, because the crate won't
+      // fall straight. Sixty per cent of the drift is enough to make
+      // the line a good one: the predictor shows what the wind will
+      // still do, and the release itself — the timing that decides a
+      // bullseye — was never the autopilot's to make. The rings above
+      // this line it simply never visits.
+      const fallSec = Math.max(2, (plane.altitude - target.elevation) / FT_PER_M / 20);
+      target = { ...target, x: target.x - state.wind.xMs * fallSec * 0.6,
+        y: target.y - state.wind.yMs * fallSec * 0.6 };
+    }
+  } else {
+    const f = runwayFrame(mission.route);
+    const track = state.approachTrack;
+    const fix = { x: f.thresholdX - f.dirX * 900, y: f.thresholdY - f.dirY * 900 };
+    const { along, cross } = runwayCoords(mission.route, plane.x, plane.y);
+    if (!track.established
+      && (Math.hypot(fix.x - plane.x, fix.y - plane.y) < 240
+        || (along < -320 && Math.abs(cross) < 210))) track.established = true;
+    if (!track.established && plane.altitude < f.elevation + 280
+      && Math.abs(cross) < 500 && along > -500) {
+      /* A missed approach climbs straight ahead first. Turning for
+       * the fix at float height is how aeroplanes meet islands. */
+      target = { ...target, x: f.cx + f.dirX * (along + 600),
+        y: f.cy + f.dirY * (along + 600), name: 'GO-AROUND' };
+      targetAlt = f.elevation + 430; targetKt = 84;
+      state.autopilotMode = 'go-around';
+    } else if (!track.established) {
+      target = { ...target, x: fix.x, y: fix.y, name: 'APPROACH FIX' };
+      targetAlt = f.elevation + 410; targetKt = 84;
+      state.autopilotMode = 'joining';
+    } else {
+      /* Aim at a point on the centreline ahead of the aeroplane, not
+       * at the threshold itself, so the intercept stays a gentle
+       * correction instead of a swerve that steepens as you close. */
+      const aimAlong = along + 310;   // always ahead, even over the strip
+      target = {
+        ...target,
+        x: f.cx + f.dirX * aimAlong, y: f.cy + f.dirY * aimAlong,
+      };
+      targetAlt = state.approach?.glidepathFt ?? f.elevation + 300;
+      targetKt = AIRCRAFT.vRefKt + 4;
+      state.autopilotMode = 'final';
+    }
+  }
+
+  const error = angleDelta(plane.heading, bearingTo(plane.x, plane.y, target.x, target.y));
+  const bank = clamp(error / 16, -1, 1);
+  const dAlt = targetAlt - plane.altitude;
+  /* Pitch flies a climb rate, not a height error: on final the
+     glidepath itself is falling at four metres a second, so a
+     controller without that feedforward rides 150 ft high all the
+     way to a very long landing. */
+  const glideFeed = state.autopilotMode === 'final'
+    ? -Math.max(24, state.groundSpeedKt / KT_PER_MS) * 0.101 : 0;
+  let desiredVs = glideFeed + clamp((dAlt / FT_PER_M) / 11, -4.5, 5);
+  if (plane.speed < 68) desiredVs = Math.min(desiredVs, 1.6);
+  const pitch = clamp(desiredVs * 0.115 + (desiredVs - plane.verticalSpeed) * 0.17, -1, 1);
+  // Throttle flies the speed and pays for the climb being asked for;
+  // on a steep final that arithmetic correctly arrives at idle.
+  const wanted = clamp(0.52 + (targetKt - plane.speed) * 0.028 + desiredVs * 0.045, 0.06, 0.97);
+  return {
+    bank, pitch,
+    throttle: clamp((wanted - plane.throttle) * 4, -1, 1),
+    target, targetAlt, targetKt,
+  };
+}
+
+/* The tables those systems read. */
+
+export const MAP_W_M = 4400;
+export const MAP_H_M = 3200;
+const FT_PER_M = 3.28084;
+const KT_PER_MS = 1.94384;
+const G = 9.81;
+
+/* One floatplane, described once. Every limit the warnings, the
+ * autopilot and the landing grader use comes from here, so the game
+ * can't warn about a stall at one speed and fly it at another. */
+export const AIRCRAFT = {
+  stallKt: 46,          // straight, level, undamaged
+  warnAoa: 13.6,
+  stallAoa: 16,
+  recoverAoa: 13.2,     // hysteresis: unstalling takes a real nose-down
+  vneKt: 128,
+  vRefKt: 64,
+  maxG: 1.9,
+  cruiseKt: 90,
+  stripLengthM: 420,
+  stripHalfWidthM: 52,
+};
+
+const deg = (r) => r * 180 / Math.PI;
+const rad = (d) => d * Math.PI / 180;
+export const chartToWorld = ([x, y]) => ({ x: x * MAP_W_M, y: y * MAP_H_M });
+
+/* Deterministic weather. Gusts built from sines replay identically in
+ * a test and in the browser, which Math.random weather never would. */
+const noise1 = (t, seed = 0) => Math.sin(t * 1.7 + seed) * 0.55
+  + Math.sin(t * 4.3 + seed * 2.1) * 0.30 + Math.sin(t * 11.1 + seed * 0.7) * 0.15;
+
+export function bearingTo(fromX, fromY, toX, toY) {
+  return (deg(Math.atan2(toX - fromX, -(toY - fromY))) + 360) % 360;
+}
+
+/* State */
+
+export function createPhysicsState(route = null) {
+  return {
+    clock: 0,
+    route,
+    /* Aerodynamics, mirrored onto the plane each step for the
+       renderer and instruments, which already read plane.stall. */
+    aoa: 4, loadFactor: 1, stallSpeedKt: AIRCRAFT.stallKt,
+    stalled: false, stallDepth: 0, buffet: 0, spin: 0, wingDrop: 1,
+    controlAuthority: 1, groundSpeedKt: 0, trackDeg: 0, aglFt: 0,
+    terrainFt: 0, verticalAirMs: 0,
+    shake: { x: 0, y: 0, roll: 0 },
+    disturb: { bank: 0, pitch: 0 },
+    engine: { rpm: 0.65, power: 0.65, starved: false, sputter: 0 },
+    wind: {
+      xMs: 0, yMs: 0, fromDeg: 0, speedKt: 0, gustKt: 0,
+      headwindKt: 0, crosswindKt: 0, shearKt: 0, inShear: false,
+      turbulence: 0, ridgeMs: 0,
+    },
+    /* Navigation and cues the HUD draws but doesn't compute. */
+    nav: null, ringNav: null, drop: null, approach: null,
+    fuel: { burnPerMin: 0, enduranceSec: 0, neededSec: 0, reserveSec: 0, state: 'ok' },
+    warnings: [],
+    parcel: { status: 'armed', x: 0, y: 0, altM: 0, vx: 0, vy: 0, vz: 0, age: 0, timer: 0 },
+    attemptsHere: 0,
+    ringsTaken: [],
+    prev: null,                 // last position, for gate crossings
+    ground: null,               // {kind, phase, timer, surfaceFt}
+    bounces: 0,
+    approachTrack: { time: 0, stableTime: 0, established: false, handedBack: false },
+    autopilotMode: 'cruise',
+    warned: {}, burnAvg: null,                 // one-shot event latches (fuel, night, shear)
+    lastEvent: null,
+    // Kept names from the first physics state, still meaningful:
+    landing: false, crashed: false, waterTimer: 0,
+  };
+}
+
+/* Initialization, not the departure: this parks her airborne off the home
+ * quay with the tanks the route allows, so the briefing has a live aeroplane
+ * behind it and every derived number it prints is real. main.js's
+ * beginDeparture() puts her back on the water lane, and the ground state
+ * below flies the whole run. A floatplane game that skips the floats has
+ * skipped the point. */
+export function startFlight(plane, mission, state) {
+  const home = chartToWorld(HOME);
+  const first = chartToWorld(mission.route.deliveries[0].slice(1, 3));
+  Object.assign(state, createPhysicsState(mission.route));
+  plane.x = home.x; plane.y = home.y;
+  plane.heading = bearingTo(home.x, home.y, first.x, first.y);
+  plane.altitude = 640; plane.speed = 78; plane.throttle = 0.68;
+  plane.bank = 0; plane.pitch = 3; plane.verticalSpeed = 1.5;
+  plane.fuel = mission.route.startFuel ?? 1;
+  plane.damage = 0; plane.parcel = true; plane.grounded = false;
+  plane.stall = false; plane.autopilot = true;
+  state.prev = { x: plane.x, y: plane.y, altitude: plane.altitude };
+  refreshDerived(plane, mission, state);
+  return plane;
+}
+
+/* Terrain */
+
+/* The chart's fixed geography, matching what the HUD paints: the
+ * volcano north-west, low outer islets, home in the south-west. Route
+ * islands join them at their true coordinates, each with the pad at
+ * its published elevation and a hill standing behind the village —
+ * low passes are accurate, and the hill is why they aren't free. */
+const SCENERY = [
+  [0.18, 0.19, 880, 460], [0.145, 0.50, 300, 240], [0.58, 0.135, 260, 230],
+  [0.94, 0.14, 200, 190], [0.92, 0.83, 240, 220], [0.66, 0.905, 180, 200],
+  [0.47, 0.875, 140, 170], [HOME[0], HOME[1], 120, 260],
+];
+const islandCache = new WeakMap();
+
+function islands(route) {
+  if (!route) return SCENERY;
+  if (islandCache.has(route)) return islandCache.get(route);
+  const list = SCENERY.map(([x, y, peak, r]) => ({ ...chartToWorld([x, y]), peak, r }));
+  for (const [, x, y, padFt = 50] of route.deliveries) {
+    const c = chartToWorld([x, y]);
+    list.push({ ...c, peak: padFt + 25, r: 300 });
+    list.push({ x: c.x - 270, y: c.y - 190, peak: padFt + 230, r: 200 });
+  }
+  islandCache.set(route, list);
+  return list;
+}
+
+/* Runway coordinates: along the strip in the landing direction (the
+ * threshold sits at -length/2), across it positive to the right.
+ * Landing, guidance, terrain flattening and the grader all share this
+ * frame, so they can't disagree about where the strip is. */
+export function runwayFrame(route) {
+  const c = chartToWorld(route.runway);
+  const h = rad(RUNWAY_HEADING);
+  return {
+    cx: c.x, cy: c.y,
+    dirX: Math.sin(h), dirY: -Math.cos(h),
+    rightX: Math.cos(h), rightY: Math.sin(h),
+    thresholdX: c.x - Math.sin(h) * AIRCRAFT.stripLengthM / 2,
+    thresholdY: c.y + Math.cos(h) * AIRCRAFT.stripLengthM / 2,
+    elevation: route.runwayElevation ?? 40,
+  };
+}
+
+export function runwayCoords(route, x, y) {
+  const f = runwayFrame(route);
+  const dx = x - f.cx; const dy = y - f.cy;
+  return {
+    along: dx * f.dirX + dy * f.dirY,
+    cross: dx * f.rightX + dy * f.rightY,
+    frame: f,
+  };
+}
+
+export function terrainHeightAt(x, y, route) {
+  let h = 0;
+  for (const isle of islands(route)) {
+    const d = Math.hypot(x - isle.x, y - isle.y);
+    if (d < isle.r * 2.2) h = Math.max(h, isle.peak * Math.exp(-((d / isle.r) ** 2)));
+  }
+  if (route) {
+    /* Somebody graded the strip. Within the fence the ground is the
+       published elevation, blending back to the island outside it,
+       so short finals don't clip a mathematical hillside. */
+    const { along, cross, frame } = runwayCoords(route, x, y);
+    const inside = (1 - smoothstep(AIRCRAFT.stripLengthM / 2 + 40,
+      AIRCRAFT.stripLengthM / 2 + 220, Math.abs(along)))
+      * (1 - smoothstep(55, 190, Math.abs(cross)));
+    h = lerp(h, frame.elevation, clamp(inside, 0, 1));
+  }
+  return h;
+}
+
+/* Objectives, navigation and the numbers the HUD will need */
+
+export function currentObjective(mission, anticipated = false) {
+  const i = mission.deliveries + (anticipated ? 1 : 0);
+  if (i < mission.route.deliveries.length) {
+    const [name, x, y, padFt = 50] = mission.route.deliveries[i];
+    return { kind: 'delivery', index: i, name, ...chartToWorld([x, y]), elevation: padFt };
+  }
+  const f = runwayFrame(mission.route);
+  return {
+    kind: 'runway', index: mission.route.deliveries.length, name: 'RUNWAY 01',
+    x: f.thresholdX, y: f.thresholdY, elevation: f.elevation,
+  };
+}
+
+function navTo(plane, target, groundSpeedKt) {
+  const distanceM = Math.hypot(target.x - plane.x, target.y - plane.y);
+  const bearing = bearingTo(plane.x, plane.y, target.x, target.y);
+  const closureMs = Math.max(6, (groundSpeedKt / KT_PER_MS)
+    * Math.cos(rad(angleDelta(plane.heading, bearing))));
+  return {
+    ...target, distanceM, bearing,
+    bearingError: angleDelta(plane.heading, bearing),
+    etaSec: distanceM / closureMs,
+    distanceNm: distanceM / 1852,
+  };
+}
+
+/* Everything derived rather than integrated, in one place. The main
+ * loop calls this after each step, and screenshot staging calls it
+ * once, so a staged frame's wind, navigation and fuel projection are
+ * computed by the same code that computes a live one's. */
+export function refreshDerived(plane, mission, state) {
+  state.route = mission.route;
+  updateWind(state, mission.elapsed, plane, mission);
+  state.terrainFt = terrainHeightAt(plane.x, plane.y, mission.route);
+  state.aglFt = plane.altitude - state.terrainFt;
+  updateTrack(plane, state);
+  state.nav = navTo(plane, currentObjective(mission), state.groundSpeedKt);
+
+  let best = null;
+  mission.route.rings.forEach(([x, y, altFt], i) => {
+    if (state.ringsTaken[i]) return;
+    const n = navTo(plane, { kind: 'ring', index: i, name: `RING ${i + 1}`, ...chartToWorld([x, y]), altitude: altFt }, state.groundSpeedKt);
+    n.altitudeErrorFt = altFt - plane.altitude;
+    if (!best || n.distanceM < best.distanceM) best = n;
+  });
+  state.ringNav = best;
+  mission.activeRing = best ? best.index : mission.route.rings.length - 1;
+
+  state.drop = state.nav.kind === 'delivery' && state.parcel.status === 'armed'
+    ? predictDrop(plane, mission, state) : null;
+  state.approach = approachState(plane, mission, state);
+  state.fuel = fuelProjection(plane, mission, state);
+  state.warnings = collectWarnings(plane, mission, state);
+  /* Mirrors for the renderer, which shouldn't need the physics state
+   * threaded through every drawing call to shake a stalling wing. */
+  plane.mapX = plane.x / MAP_W_M; plane.mapY = plane.y / MAP_H_M;
+  plane.aoa = state.aoa; plane.buffet = state.buffet;
+  plane.gLoad = state.loadFactor; plane.shake = state.shake;
+  plane.agl = state.aglFt; plane.groundSpeed = state.groundSpeedKt;
+  return state;
+}
+
+/* Ground track from airspeed plus wind, recomputed wherever a
+ * decision depends on it — the landing grader must never judge a
+ * touchdown by last frame's track. */
+export function updateTrack(plane, state) {
+  const h = rad(plane.heading);
+  const airMs = plane.speed / KT_PER_MS;
+  const gx = Math.sin(h) * airMs + state.wind.xMs;
+  const gy = -Math.cos(h) * airMs + state.wind.yMs;
+  state.groundSpeedKt = Math.hypot(gx, gy) * KT_PER_MS;
+  state.trackDeg = (deg(Math.atan2(gx, -gy)) + 360) % 360;
+  return state;
+}
+
+export function approachState(plane, mission, state) {
+  const { along, cross, frame } = runwayCoords(mission.route, plane.x, plane.y);
+  const toThreshold = Math.hypot(frame.thresholdX - plane.x, frame.thresholdY - plane.y);
+  const glideFt = frame.elevation + Math.max(0, -along - AIRCRAFT.stripLengthM / 2) * 0.33;
+  const h = rad(RUNWAY_HEADING);
+  return {
+    distanceM: toThreshold, alongM: along, crossM: cross,
+    glidepathFt: glideFt, deviationFt: plane.altitude - glideFt,
+    vRefKt: AIRCRAFT.vRefKt, speedErrorKt: plane.speed - AIRCRAFT.vRefKt,
+    headwindKt: -(state.wind.xMs * Math.sin(h) - state.wind.yMs * Math.cos(h)) * KT_PER_MS,
+    crosswindKt: (state.wind.xMs * Math.cos(h) + state.wind.yMs * Math.sin(h)) * KT_PER_MS,
+    shearKt: state.wind.shearKt,
+    established: state.approachTrack.established,
+    phase: allDelivered(mission)
+      ? (toThreshold > 1100 ? 'joining' : plane.altitude < frame.elevation + 90 ? 'flare' : 'final')
+      : 'enroute',
+    stableFraction: state.approachTrack.time > 1
+      ? state.approachTrack.stableTime / state.approachTrack.time : 1,
+  };
+}
+
+function fuelBurnPerSec(plane) {
+  if (plane.fuel <= 0) return 0;
+  const leak = plane.damage > 0.35 ? (plane.damage - 0.35) * 0.0016 : 0;
+  return 0.0015 + 0.0050 * clamp(plane.throttle, 0, 1) ** 2 + leak;
+}
+
+/* Parcels */
 
 /* A crate leaves with the aeroplane's ground velocity, falls fast
  * until the canopy blooms, then drifts with whatever wind it falls
@@ -698,26 +733,6 @@ function parcelFromPlane(plane, state) {
     vx: Math.sin(h) * vMs + state.wind.xMs,
     vy: -Math.cos(h) * vMs + state.wind.yMs,
     vz: plane.verticalSpeed, age: 0, timer: 0,
-  };
-}
-
-export function predictDrop(plane, mission, state) {
-  const target = currentObjective(mission);
-  if (target.kind !== 'delivery') return null;
-  const p = parcelFromPlane(plane, state);
-  let seconds = 0;
-  while (seconds < 30 && !parcelStep(p, state.wind, 0.08, mission.route)) seconds += 0.08;
-  const missM = Math.hypot(p.x - target.x, p.y - target.y);
-  const distM = Math.hypot(target.x - plane.x, target.y - plane.y);
-  /* "Now" means the predicted crate lands well inside the village;
-   * the window is generous at low height and a knife-edge from high
-   * up, because the fall — and the weather in it — is longer. */
-  return {
-    target: target.name, distanceM: distM, predictedMissM: missM,
-    fallSec: seconds, impactX: p.x, impactY: p.y,
-    window: missM <= 50 ? 'now' : missM <= DELIVERY_RADIUS_M ? 'close'
-      : distM < 900 ? 'line-up' : 'far',
-    aglFt: plane.altitude - target.elevation,
   };
 }
 
@@ -778,9 +793,7 @@ function updateParcel(plane, mission, state, dt, events) {
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Rings, contact and the landing                                      */
-/* ------------------------------------------------------------------ */
+/* Rings, contact and the landing */
 
 function checkRings(plane, mission, state, events) {
   if (state.ground || !state.prev || plane.speed < 48) return;
@@ -791,19 +804,13 @@ function checkRings(plane, mission, state, events) {
     const dx = plane.x - ax; const dy = plane.y - ay;
     const len2 = dx * dx + dy * dy || 1;
     const rawT = ((c.x - ax) * dx + (c.y - ay) * dy) / len2;
-    /* Only the substep that contains the closest approach can score
-     * the gate. v36 QA flew dead through a ring's centre and got
-     * quality 0.00, "CLIPPED THE RING", 247 points — the same award
-     * as a pass 100 m wide — because the old test fired on the first
-     * substep inside the ellipsoid, which is by construction its
-     * edge, where the error is always about 1. Every live ring was
-     * a clip; only the replayed screenshot flights, which hand
-     * passRing() a quality directly, ever saw a good one. Waiting
-     * for the segment whose interior holds the closest point costs
-     * nothing in timing — that segment is the pass itself — and the
-     * error there is the one the pilot actually flew. A turn can
-     * produce another closest approach later, so a wide first pass
-     * doesn't spend the ring. */
+    /* Only the substep that contains the closest approach can score the gate.
+     * Firing on the first substep inside the ellipsoid would grade its edge
+     * by construction, where the error is always about 1, so every live ring
+     * would read as a clip however centrally it was flown. Waiting for the
+     * segment whose interior holds the closest point costs nothing in timing
+     * -- that segment is the pass itself -- and a turn can produce another
+     * closest approach later, so a wide first pass doesn't spend the ring. */
     if (rawT < 0 || rawT > 1) return;
     const t = rawT;
     const horizM = Math.hypot(c.x - (ax + dx * t), c.y - (ay + dy * t));
@@ -820,32 +827,6 @@ function checkRings(plane, mission, state, events) {
       events.push({ type: 'ring', quality, points, ring: i, x: 0.55, y: 0.40 });
     }
   });
-}
-
-/* Graded on what a check pilot would write down: the sink at contact,
- * the speed, where on the strip and how far off its centreline, the
- * track against the strip, the bank, and whether the approach that
- * produced it was stable or salvaged. Pure, so the tests can land the
- * aeroplane a hundred ways without flying any of them. */
-export function gradeLanding(m) {
-  const band = (v, good, bad) => clamp(1 - (Math.abs(v) - good) / (bad - good), 0, 1);
-  const parts = {
-    sink: band(m.sinkMs, 0.7, 3.6),
-    speed: band(m.speedKt - 62, 4, 20),
-    centreline: band(m.crossM, 6, 48),
-    touchdown: band(m.alongM + 95, 42, 205),
-    alignment: band(m.trackErrorDeg, 4, 22),
-    bank: band(m.bankDeg, 4, 18),
-    stability: clamp(m.stableFraction ?? 1, 0, 1),
-  };
-  const quality = clamp(
-    parts.sink * 0.30 + parts.speed * 0.18 + parts.centreline * 0.15
-    + parts.touchdown * 0.14 + parts.alignment * 0.10 + parts.bank * 0.06
-    + parts.stability * 0.07 - (m.bounces || 0) * 0.16, 0, 1);
-  const grade = quality >= 0.90 ? 'S' : quality >= 0.78 ? 'A'
-    : quality >= 0.62 ? 'B' : quality >= 0.45 ? 'C' : 'D';
-  const label = { S: 'GREASER', A: 'SMOOTH ARRIVAL', B: 'SAFE LANDING', C: 'FIRM ARRIVAL', D: 'THE STRIP CAUGHT YOU' }[grade];
-  return { quality, grade, label, parts, ...m };
 }
 
 function beginGround(plane, state, kind, surfaceFt, events, extra = {}) {
@@ -1018,23 +999,7 @@ export function beginTakeoff(plane, mission, state, events = []) {
   return state.ground;
 }
 
-/* ------------------------------------------------------------------ */
-/* The step the main loop calls                                        */
-/* ------------------------------------------------------------------ */
-
-export function stepFlight(plane, mission, state, controls, dt) {
-  const events = [];
-  let left = Math.min(dt, 0.1);
-  while (left > 0.0001) {
-    const h = Math.min(left, 1 / 60);
-    left -= h;
-    substep(plane, mission, state, controls, h, events);
-    if (mission.failed || mission.complete) break;
-  }
-  refreshDerived(plane, mission, state);
-  if (events.length) state.lastEvent = events[events.length - 1];
-  return events;
-}
+/* The step the main loop calls */
 
 function substep(plane, mission, state, controls, dt, events) {
   state.clock += dt;
@@ -1108,7 +1073,7 @@ function substep(plane, mission, state, controls, dt, events) {
     state.warned.shear = true;
     events.push({ type: 'shear', shearKt: state.wind.shearKt });
   }
-  events.push(...aerodynamics(plane, mission, state, stick, dt));
+  events.push(...aerodynamicsWithStallAndSpin(plane, mission, state, stick, dt));
 
   /* Fuel, with the warnings tied to the projection as well as the
    * needle — "won't make the route" arrives while a fuel stop is

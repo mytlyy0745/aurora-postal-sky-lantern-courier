@@ -10,23 +10,21 @@
  * a game where nothing is at stake.
  *
  * Two pieces of housekeeping matter as much as the voices. The context
- * is only ever built inside an input handler, so the autoplay policy
- * has nothing to refuse — and if a browser still parks it (Safari
- * after a phone call, say), one-shots are dropped rather than queued,
- * because a suspended clock would stack every chime of the flight on
- * the same instant and hand them all back at once on resume. The
- * other is the duck below: main.js stops calling update() the moment
- * the flight isn't being flown, so the audio has to notice that
- * silence itself and settle the aeroplane to a parked idle.
+ * is only built inside an input handler, so autoplay has nothing to
+ * refuse — and if a browser still parks it (Safari after a phone call),
+ * one-shots are dropped, not queued, because a suspended clock would
+ * stack the flight's chimes on one instant. The other is the duck:
+ * main.js stops calling update() when the flight isn't being flown, so
+ * the audio notices that silence and settles her to a parked idle.
  */
-const MASTER_GAIN = 0.55;
-const IDLE = { note: 34, engineGain: 0.010, engineFilter: 110, windGain: 0.005, windFilter: 380 };
-/* Physics clamps everything it hands over, but an AudioParam throws on
- * a non-finite value and a throw inside update() would take the frame
- * loop with it. One bad number from a future physics change should
- * cost a quiet frame of audio, not the game. */
-const finite = (value, fallback) => (Number.isFinite(value) ? value : fallback);
-const clampTo = (value, lo, hi, fallback) => Math.max(lo, Math.min(hi, finite(value, fallback)));
+
+/* The systems first, the tables they read further down: this file
+ * is ordered so its opening declarations are the work it does. */
+
+export function createAudio() {
+  return new FlightAudio();
+}
+
 export class FlightAudio {
   constructor() {
     this.context = null;
@@ -41,6 +39,7 @@ export class FlightAudio {
   }
 
   start() {
+    this.dead = false;   // a new briefing, a whole aeroplane
     if (this.started) { this.resume(); return; }
     const Audio = window.AudioContext || window.webkitAudioContext;
     if (!Audio) return;
@@ -50,12 +49,10 @@ export class FlightAudio {
     compressor.ratio.value = 4;
     compressor.connect(this.context.destination);
     this.master = this.context.createGain();
-    /* 0.55, measured rather than guessed: at the old 0.26 the cruise
-     * sat at about -40 dBFS RMS and even a crash stacked on full
-     * buffet at VNE only reached -18, so on laptop speakers the game
-     * read as silent and the compressor never once earned its keep.
-     * This puts cruise near -33 RMS and that worst stack around -11,
-     * which is where the compressor starts catching it. */
+    /* 0.55, measured: at the old 0.26 cruise sat near -40 dBFS RMS and
+     * even a crash on full buffet at VNE only reached -18, silent on
+     * laptop speakers. This puts cruise near -33 and that worst stack
+     * around -11, where the compressor starts catching it. */
     this.master.gain.value = this.muted ? 0.0001 : MASTER_GAIN;
     this.master.connect(compressor);
     this.createEngine();
@@ -71,11 +68,9 @@ export class FlightAudio {
     const retry = () => { if (this.context?.state !== 'running') this.resume(); };
     window.addEventListener('pointerdown', retry);
     window.addEventListener('keydown', retry);
-    /* The duck. Pause, the chart, the title, a crash screen and a
-     * background tab all look the same from here — update() goes
-     * quiet — and before this existed they all kept whatever throttle
-     * the flight had reached, droning at full power under the pause
-     * card for as long as you cared to leave it there. */
+    /* The duck. Pause, chart, title, crash screen and background tab
+     * all look the same here — update() goes quiet — and before this
+     * they kept the flight's throttle, droning under the pause card. */
     setInterval(() => {
       if (!this.started || this.ducked || this.context.state !== 'running') return;
       if (performance.now() - this.lastUpdateAt > 600) this.duck();
@@ -92,18 +87,18 @@ export class FlightAudio {
     this.engine.frequency.setTargetAtTime(IDLE.note, now, 0.4);
     this.engineSub.frequency.setTargetAtTime(IDLE.note * 0.5 * 1.003, now, 0.4);
     this.engineFilter.frequency.setTargetAtTime(IDLE.engineFilter, now, 0.4);
-    this.engineGain.gain.setTargetAtTime(IDLE.engineGain, now, 0.3);
+    this.engineGain.gain.setTargetAtTime(
+      this.dead || this.starved ? 0.0001 : IDLE.engineGain, now, 0.3);
     this.windGain.gain.setTargetAtTime(IDLE.windGain, now, 0.4);
     this.windFilter.frequency.setTargetAtTime(IDLE.windFilter, now, 0.4);
     this.buffetGain.gain.setTargetAtTime(0, now, 0.15);
-    /* The pad stays. It's the harbour, not the aeroplane. */
+    /* The pad returns. It's the harbour, not the aeroplane. */
+    this.pad.gain.setTargetAtTime(1, now, 0.8);
   }
 
-  /* Deterministic noise, looped: the same sea every flight, and no
-   * dependence on a random source the tests can't reproduce. Built
-   * once and shared, because the fixed seed meant every call was
-   * rebuilding identical samples — including a fresh buffer for
-   * every thump of the flight. */
+  /* Deterministic noise, looped: the same sea every flight, nothing
+   * the tests can't reproduce. Built once — the fixed seed meant
+   * every call was rebuilding identical samples. */
   noiseBuffer() {
     if (this.noise) return this.noise;
     const c = this.context;
@@ -145,12 +140,10 @@ export class FlightAudio {
      * reads as a synth, two detuned ones start to read as a motor. */
     this.engineSub = c.createOscillator();
     this.engineSub.type = 'square';
-    /* Every value here is the parked idle, stated outright. These
-     * oscillators used to be left at the WebAudio default of 440 Hz
-     * on the assumption update() would sort them out next frame, but
-     * the title and the briefing never call update() — so the first
-     * click of the game bought you a tuning-fork drone, sawtooth and
-     * square together, under the whole briefing. */
+    /* Every value here is the parked idle, stated outright. Left at
+     * the WebAudio default of 440 Hz they droned like a tuning fork
+     * under the whole briefing, because the title and briefing never
+     * call update() to sort them out. */
     this.engine.frequency.value = IDLE.note;
     this.engineSub.frequency.value = IDLE.note * 0.5 * 1.003;
     const filter = c.createBiquadFilter();
@@ -184,23 +177,23 @@ export class FlightAudio {
 
   createAmbientPad() {
     const c = this.context;
-    this.padNodes = [];
+    this.pad = c.createGain();
+    this.pad.connect(this.master);
     for (const [frequency, gainValue] of [[110, 0.012], [164.81, 0.009], [220, 0.007]]) {
       const oscillator = c.createOscillator();
       const gain = c.createGain();
       oscillator.type = 'sine';
       oscillator.frequency.value = frequency;
       gain.gain.value = gainValue;
-      oscillator.connect(gain); gain.connect(this.master);
+      oscillator.connect(gain); gain.connect(this.pad);
       oscillator.start();
-      this.padNodes.push(oscillator);
     }
   }
 
-  /* Called only while the flight is actually being flown — that gap
-   * is what the duck above listens for. physics stays optional for
-   * callers that only have the aeroplane, but in the air every
-   * parameter here is a simulated quantity. */
+  /* Called only while the flight is being flown — that gap is what
+   * the duck listens for. physics stays optional for callers that
+   * only have the aeroplane, but in the air every parameter here is
+   * a simulated quantity, not decoration. */
   update(plane, dt, physics = null) {
     if (!this.started || !this.context) return;
     this.lastUpdateAt = performance.now();
@@ -208,20 +201,16 @@ export class FlightAudio {
     if (this.context.state !== 'running') return;
     const now = this.context.currentTime;
     const rpm = clampTo(physics?.engine?.rpm ?? plane.throttle, 0, 1, 0);
-    /* The ground branch of physics maintains rpm and nothing else in
-     * the engine, so power, sputter, starved and buffet all arrive
-     * here frozen at whatever the last airborne frame left behind.
-     * Taken at face value that gave every takeoff roll the initial
-     * 0.65 power under a full-rpm note, kept stall buffet rumbling
-     * through the rollout and the fuel stop, and — worst — left
-     * starved latched after a dry arrival, so the engine stayed
-     * silent through refuelling and the whole next departure. On
-     * the ground, rpm and the tanks are the honest quantities. */
+    /* The ground branch of physics maintains rpm and nothing else in the
+     * engine, so power, sputter, starved and buffet arrive frozen at the last
+     * airborne frame. On the ground, rpm and the tanks are the honest
+     * quantities. */
     const grounded = Boolean(physics?.ground);
     const power = grounded ? rpm
       : clampTo(physics?.engine?.power ?? plane.throttle, 0, 1, 0);
     const sputter = grounded ? 0 : clampTo(physics?.engine?.sputter ?? 0, 0, 1, 0);
     const starved = grounded ? finite(plane.fuel, 1) <= 0 : physics?.engine?.starved;
+    this.starved = starved;
     const buffet = grounded ? 0
       : clampTo(physics?.buffet ?? (plane.stall ? 0.8 : 0), 0, 1, 0);
     const turbulence = clampTo(physics?.wind?.turbulence ?? 0, 0, 1.4, 0);
@@ -234,23 +223,25 @@ export class FlightAudio {
     const note = (34 + rpm * 58 + speed * 0.14) * (1 - sputter * 0.07);
     this.engine.frequency.setTargetAtTime(note, now, 0.09);
     this.engineSub.frequency.setTargetAtTime(note * 0.5 * 1.003, now, 0.09);
-    this.engineFilter.frequency.setTargetAtTime(110 + power * 300, now, 0.15);
+    this.engineFilter.frequency.setTargetAtTime(150 + power * 480, now, 0.15);
     this.engineGain.gain.setTargetAtTime(
-      starved ? 0.0001 : 0.016 + power * 0.062, now, starved ? 0.25 : 0.12);
+      starved || this.dead ? 0.0001 : 0.016 + power * 0.062, now, starved ? 0.25 : 0.12);
 
     /* Airspeed is loud. With the engine out, this is the whole
      * soundtrack, and it tells you your speed better than the gauge. */
     const rush = Math.max(0, speed - 34) / 110;
-    this.windGain.gain.setTargetAtTime(0.006 + rush * rush * 0.11 + turbulence * 0.012, now, 0.2);
+    this.windGain.gain.setTargetAtTime(0.006 + rush * rush * 0.16 + turbulence * 0.012, now, 0.2);
     this.windFilter.frequency.setTargetAtTime(380 + speed * 7, now, 0.25);
     this.buffetGain.gain.setTargetAtTime(buffet * buffet * 0.30, now, 0.06);
     this.buffetFilter.frequency.setTargetAtTime(80 + buffet * 55, now, 0.1);
+    /* Airborne, the pad steps back: measured, it sat 5 dB above
+     * the wind in an engine-out glide. Parked, it returns. */
+    this.pad.gain.setTargetAtTime(0.35, now, 1.5);
   }
 
   /* Dropped, not queued, while the context is parked: currentTime
-   * doesn't move in that state, so every voice of the flight would
-   * be scheduled on the same instant and they'd all sound together
-   * the moment the browser let go. */
+   * doesn't move there, so every voice of the flight would land on
+   * one instant and sound together on resume. */
   tone(frequency = 660, duration = 0.25, wave = 'sine', volume = 0.12, delay = 0) {
     if (!this.started || this.muted || this.context.state !== 'running') return;
     const c = this.context;
@@ -261,7 +252,10 @@ export class FlightAudio {
     const g = c.createGain();
     o.type = wave;
     o.frequency.setValueAtTime(frequency, at);
-    o.frequency.exponentialRampToValueAtTime(frequency * 0.72, at + duration);
+    /* 0.97, not a slide. At the old 0.72 every voice fell 5.7
+     * semitones, so a ring's first note had sagged 880 to 788 by the
+     * time its fifth arrived and the chime argued with itself. */
+    o.frequency.exponentialRampToValueAtTime(frequency * 0.97, at + duration);
     /* Eight milliseconds of attack. Starting the envelope at full
      * volume is a discontinuity, and on the square-wave warnings it
      * arrived as a click in front of every horn. */
@@ -285,11 +279,11 @@ export class FlightAudio {
     filter.frequency.value = clampTo(frequency, 40, 4000, 130);
     const g = c.createGain();
     /* No attack ramp here, deliberately: the transient is the thump. */
-    g.gain.setValueAtTime(0.12 + strength * 0.4, c.currentTime);
+    g.gain.setValueAtTime(0.10 + strength * 0.9, c.currentTime);
     g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.32);
     source.connect(filter); filter.connect(g); g.connect(this.master);
     source.onended = () => { source.disconnect(); filter.disconnect(); g.disconnect(); };
-    source.start();
+    source.start(c.currentTime, (c.currentTime * 7.3) % 1.6);   // not the same thump twice
     source.stop(c.currentTime + 0.4);   // the buffer is two seconds; the thump isn't
   }
 
@@ -318,27 +312,17 @@ export class FlightAudio {
     this.tone(523, 0.35, 'sine', 0.05, 0.55);
   }
 
-  /* The latch knocks and stays shut. This was the one input the game
-   * answered with silence — too low, on the water, winch still
-   * running, all of them just a line of text while your eyes are
-   * outside — so it gets the release mechanism's own materials,
-   * denied their ending: the same filtered-noise knock, lower and
-   * softer than the clunk that lets a crate go, then two short low
-   * triangles dropping a minor third. No sine and nothing rising,
-   * because a bright note here would read as good news, and no
-   * square wave either; that voice belongs to the stall horn, and a
-   * refused crate isn't an emergency. It's also well under half
-   * the length of missedCrate() and pitched far below it, so "you can't
-   * yet" never sounds like "you missed". */
+  /* The latch knocks and stays shut. It gets the release mechanism's
+   * materials denied their ending: the same knock, lower and softer,
+   * then two triangles dropping a minor third. Nothing rising (good
+   * news), no square wave (the stall horn's voice), and far shorter
+   * than missedCrate(), so "you can't yet" never sounds like "missed". */
   releaseDenied() {
-    /* Space is edge-triggered, so holding it can't retrigger this —
-     * but a pilot who wants the crate gone will mash it, and six
-     * knocks a second stack into a machine gun louder than the
-     * engine. 450 ms outlasts the sound itself, so voices can't pile
-     * up, while any deliberate second press still gets its answer.
-     * Checked before the stamp, like warning(), so a refusal raised
-     * while muted or parked doesn't eat the slot of the first one
-     * the pilot could actually have heard. */
+    /* A pilot who wants the crate gone will mash Space, and six
+     * knocks a second stack into a machine gun. 450 ms outlasts the
+     * sound, while a deliberate second press still gets its answer.
+     * Checked before the stamp, like warning(), so a muted or parked
+     * refusal doesn't eat the first audible one's slot. */
     if (!this.started || this.muted || this.context.state !== 'running') return;
     const now = Date.now();
     if (now - this.deniedAt < 450) return;
@@ -348,16 +332,13 @@ export class FlightAudio {
     this.tone(175, 0.18, 'triangle', 0.095, 0.11);
   }
 
-  /* The winch seats the next crate: a short latch tick, then one soft
-   * note a fifth above it. This is readiness, not achievement, so it
-   * sits well under the delivery bell's 659 Hz and a few dB under
-   * the denied knock — loud enough to catch over cruise wind
-   * when you're watching the pad, never mistaken for a crate down.
-   * No rate limit, deliberately: physics only raises this when a
-   * winch timer runs out, once per crate, so there's nothing to mash. */
+  /* The winch seats the next crate: a latch tick, then a soft fifth.
+   * Readiness, not achievement — well under the bell's 659 Hz, loud
+   * enough to catch over cruise wind, never mistaken for a crate
+   * down. No rate limit: once per crate, nothing to mash. */
   crateArmed() {
-    this.tone(330, 0.07, 'triangle', 0.05);
-    this.tone(494, 0.22, 'sine', 0.055, 0.08);
+    this.tone(330, 0.07, 'triangle', 0.07);
+    this.tone(494, 0.22, 'sine', 0.080, 0.08);
   }
 
   missedCrate() {
@@ -366,29 +347,78 @@ export class FlightAudio {
   }
 
   touchdown(sinkMs = 1, water = false) {
-    this.thud(Math.min(1, sinkMs / 4), water ? 700 : 150);
+    this.thud(Math.min(1, sinkMs / 4), water ? 700 : 260);
     if (!water && sinkMs < 1.4) this.tone(587, 0.5, 'sine', 0.06, 0.12);
   }
 
-  comboTick() { this.tone(440, 0.09, 'sine', 0.035); }
+  comboTick() { this.tone(440, 0.09, 'sine', 0.080); }
   click() { this.tone(520, 0.08, 'sine', 0.045); }
 
-  /* One warning voice per kind, rate-limited per kind: the stall horn
-   * can insist without the fuel bell joining it thirty times a second. */
-  warning(kind = 'general') {
+  /* The squelch breaking: shared noise through a bandpass around 1.8 kHz, the
+   * passband a real VHF set leaves a voice, then a soft two-note chime under
+   * the hiss so the call still registers on laptop speakers. Urgent traffic
+   * gets the chime a third higher. Nothing pretends to be a voice; the
+   * strip's words carry the numbers. */
+  radioCall(urgent = false) {
+    if (!this.started || this.muted || this.context.state !== 'running') return;
+    const c = this.context;
+    const now = c.currentTime;
+    const source = c.createBufferSource();
+    source.buffer = this.noiseBuffer();
+    /* A different slice of the loop each call, off the clock, so
+     * consecutive transmissions don't hiss in unison. */
+    const filter = c.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1800;
+    filter.Q.value = 0.9;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(urgent ? 0.16 : 0.11, now + 0.012);
+    g.gain.setValueAtTime(urgent ? 0.16 : 0.11, now + 0.07);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    source.connect(filter); filter.connect(g); g.connect(this.master);
+    source.onended = () => { source.disconnect(); filter.disconnect(); g.disconnect(); };
+    source.start(now, (now * 7.3) % 1.6);
+    source.stop(now + 0.2);
+    if (urgent) {
+      this.tone(988, 0.16, 'sine', 0.07, 0.05);
+      this.tone(1319, 0.22, 'sine', 0.07, 0.17);
+    } else {
+      this.tone(784, 0.18, 'sine', 0.05, 0.05);
+      this.tone(1047, 0.24, 'sine', 0.045, 0.15);
+    }
+  }
+
+  /* One warning voice per kind, rate-limited per kind, so the stall horn can
+   * insist without the fuel bell joining it thirty times a second. 'crash' is
+   * the simulation's word for every ending, but only some endings hit
+   * anything, so the reason rides along: terrain, a hard sea, the strip and a
+   * wing that gave up keep the full thump, while light running out gets no
+   * transient at all and drifting afloat closes with water against the
+   * floats. */
+  warning(kind = 'general', reason = '', afloat = false) {
+    if (kind === 'crash') this.dead = true;   // even muted: no idling under the report
     /* Before the rate-limit stamp, so a warning raised while muted or
      * before the first gesture doesn't eat the slot of the first one
      * the pilot could actually have heard. */
-    if (!this.started || this.muted) return;
+    if (!this.started || this.muted || this.context.state !== 'running') return;
     const now = Date.now();
     const gap = kind === 'stall' ? 420 : 1600;
     if (now - (this.warningAt[kind] || 0) < gap) return;
     this.warningAt[kind] = now;
-    if (kind === 'stall') this.tone(220, 0.18, 'square', 0.045);
-    else if (kind === 'shear') { this.tone(392, 0.14, 'square', 0.04); this.tone(392, 0.14, 'square', 0.04, 0.2); }
+    if (kind === 'stall') this.tone(220, 0.18, 'square', 0.105);
+    else if (kind === 'shear') { this.tone(392, 0.14, 'square', 0.09); this.tone(392, 0.14, 'square', 0.09, 0.2); }
     else if (kind === 'fuel') this.tone(1046, 0.35, 'sine', 0.09);
-    else if (kind === 'crash') { this.thud(1, 110); this.tone(98, 0.9, 'triangle', 0.16); }
-    else this.tone(250, 0.16, 'square', 0.035);
+    else if (kind === 'crash' && reason === 'night') {
+      this.tone(220, 1.2, 'triangle', 0.060);
+      this.tone(164.8, 1.7, 'sine', 0.075, 0.32);
+      this.tone(659, 1.4, 'sine', 0.022, 0.9);   // the festival, without her
+    } else if (kind === 'crash' && reason === 'fuel' && afloat) {
+      this.thud(0, 480);   // a float settling, twenty decibels under a crash
+      this.tone(164.8, 1.1, 'triangle', 0.055, 0.08);
+      this.tone(110, 1.8, 'triangle', 0.075, 0.42);
+    } else if (kind === 'crash') { this.thud(1, 180); this.tone(98, 0.9, 'triangle', 0.16); }
+    else this.tone(250, 0.16, 'square', 0.070);
   }
 
   setMuted(value) {
@@ -404,6 +434,13 @@ export class FlightAudio {
   }
 }
 
-export function createAudio() {
-  return new FlightAudio();
-}
+/* The tables the class reads, kept below it as the other systems
+ * files keep theirs; the methods read them long after load. */
+const MASTER_GAIN = 0.55;
+const IDLE = { note: 34, engineGain: 0.010, engineFilter: 110, windGain: 0.005, windFilter: 380 };
+/* Physics clamps everything it hands over, but an AudioParam throws on
+ * a non-finite value and a throw inside update() would take the frame
+ * loop with it. One bad number from a future physics change should
+ * cost a quiet frame of audio, not the game. */
+const finite = (value, fallback) => (Number.isFinite(value) ? value : fallback);
+const clampTo = (value, lo, hi, fallback) => Math.max(lo, Math.min(hi, finite(value, fallback)));

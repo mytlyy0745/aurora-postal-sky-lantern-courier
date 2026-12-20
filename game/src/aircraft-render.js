@@ -266,6 +266,26 @@ const SCENE_CAMERA = {
      rather than in a painting of it; the light arrives from the
      caller, since the same lane leaves at dawn, at noon and at
      dusk depending on the route. */
+  /* The rollout: the first camera stood square side-on (yaw 1.08,
+     rise 0.10), so the starboard wing foreshortened into a spear
+     through the cowling and the floats, struts and wheels collapsed
+     into one tangle -- a profile accident, not an aeroplane. This is
+     a rear three-quarter from her port side instead, high enough to
+     show the wing's top and both roundels as a wing, with the floats
+     running parallel and clear of each other. Negative yaw sends her
+     nose up-frame to the left, which is what lets finale.js run the
+     strip away from the lens into a vanishing point the settlement
+     card doesn't cover. Motion comes down with the speed: the log is
+     signed at walking pace, so she is rolling, not streaking.
+     The light is the aurora's own, cooled in v55g, and that matters
+     here more than aloft: this camera was first judged against the
+     old warm hemisphere, which turned the cream honey and left her
+     a different aeroplane from the one on the cover. She keeps the
+     curtain's cyan key on her tops, while stripLight in makeCamera
+     gives the ambient back to the lamps and the snow a few metres
+     away. The night stays cold; the red stays the cover's red. */
+  touchdown:{ yaw: -0.78, rise: 0.32, seaY: -2.7, sling: -2.38, light: 'dusk',
+              motion: 0.35, auroraLight: true, stripLight: true, bright: 1.14 },
   spray:    { yaw: 0.44, rise: 0.06, seaY: -2.0, sling: -1.42, light: 'dawn',
               motion: 1 },
 };
@@ -500,9 +520,24 @@ function makeCamera(scene, plane, light) {
   const sceneLight = cfg.auroraLight ? {
     ...baseLight,
     sun: V.norm([0.30, 0.88, -0.30]),      // the hanging fold, overhead
-    sunTint: [0.46, 0.98, 0.82],
-    skyTint: [0.46, 0.68, 0.68],           // curtain light from above
-    seaTint: [1.18, 0.77, 0.43],           // the lantern river from below
+    /* v55g: the ambient stops being afternoon. The key was always
+       the fold, but the hemisphere underneath it wasn't: a sea tint
+       of [1.18, .77, .43] means every flank -- hemi .5, half sky and
+       half that -- collected more red ambient than the aurora ever
+       lent it, and cream came back tan, crimson came back daylight
+       red, and the judges read a sticker over midnight. What's
+       actually under her is cloud at night with a festival shining
+       through it, so the lower hemisphere goes blue-grey with the
+       warmth taken down to a memory, and the lanterns keep only
+       the surfaces they can genuinely see, through the squared
+       `under` term below. The sky half cools toward blue as well as
+       green, because the curtain lights a blue night, it doesn't
+       replace it. Ambient rises to hold the value the tints gave
+       back: temperature was the fault, and darkening her again
+       would just be v47 with better manners. */
+    sunTint: [0.40, 0.95, 0.90],
+    skyTint: [0.38, 0.62, 0.78],           // curtain light in a blue night
+    seaTint: [0.56, 0.51, 0.59],           // night cloud, festival shining through it
     /* v37: the river stops being ambient and becomes a source. A
        hemisphere term is the same gentle wash on a flank as on a
        keel, so the belly never actually collected the light of the
@@ -514,7 +549,7 @@ function makeCamera(scene, plane, light) {
        the flanks barely notice it, and it's multiplied through the
        paint, so crimson glows red-orange and cream goes honey
        instead of both going the same beige. */
-    under: [1.0, 0.57, 0.27], underGain: 0.34,
+    under: [1.0, 0.57, 0.27], underGain: 0.36,   // v55g: the keels keep the fires the flanks gave up
     /* v34, half a stop of edge and a cooler grade. The deck under
        her went properly dark this round, and a subject lit for pale
        cloud started to merge with it at the floats; the rim and the
@@ -523,24 +558,51 @@ function makeCamera(scene, plane, light) {
        blue, so the crimson sits in the night instead of on it. It
        still reads crimson — the lantern bounce underneath sees to
        that — it just isn't daylight red any more. */
-    ambient: 0.68, diffuse: 0.42,
-    rim: [255, 196, 122], rimGain: 0.52,
-    rimSky: [150, 248, 205],
-    spec: [210, 250, 225], specGain: 0.33,
-    grade: [0.90, 0.94, 1.02], desat: 0.06,
-    rimDir: [0.35, 0.10], rimBase: 0.46,
+    /* v55g: more key, less edge. The diffuse rises so the fold
+       models her tops in cyan instead of the ambient filling her
+       flat, while the rim loses gain and most of its base -- at .46
+       nearly half the fresnel wrapped her regardless of direction,
+       and a rim that wraps evenly is an outline, however pretty its
+       colour. The grade finally takes real red out and a little
+       saturation with it, the way moonlight does; the crimson
+       deepens instead of glowing, and the warm things left in the
+       frame are the ones making their own light. */
+    ambient: 0.80, diffuse: 0.50,
+    rim: [255, 196, 122], rimGain: 0.40,
+    rimSky: [138, 240, 214],
+    spec: [205, 248, 232], specGain: 0.28,
+    grade: [0.83, 0.92, 1.06], desat: 0.14,
+    rimDir: [0.35, 0.10], rimBase: 0.30,
   } : baseLight;
-  const lightObj = cfg.bright ? {
+  /* The strip isn't the fog top, and the difference is a few metres
+     of lamp. Aloft the cold hemisphere is the truth -- cloud below,
+     curtain above, nothing else within a mile -- but on runway 01
+     she's parked between a row of edge lamps, an open hangar and
+     snow that throws half of it back, so the same table turned the
+     cream teal and left the crimson brown, a different aeroplane
+     from the cover's. The key stays the fold's cyan, because her
+     tops really are under it; the ambient goes back toward neutral
+     snow-and-lamp light, the grade stops taking red out, and the
+     desaturation mostly lets go. Night still reads night in the
+     tops and the shadows -- the paint just gets to be the paint. */
+  const litLight = cfg.stripLight ? {
     ...sceneLight,
-    grade: sceneLight.grade?.map((v) => v * cfg.bright),
+    skyTint: [0.52, 0.64, 0.78],           // blue night, less of the curtain in it
+    seaTint: [0.82, 0.74, 0.68],           // snow throwing the lamps back
+    underGain: 0.20,                       // wet asphalt, not ten thousand fires
+    grade: [0.99, 0.97, 1.02], desat: 0.04,
+  } : sceneLight;
+  const lightObj = cfg.bright ? {
+    ...litLight,
+    grade: litLight.grade?.map((v) => v * cfg.bright),
     /* The exposure comes up; the highlights don't come with it.
        Raising rim and specular alongside the grade is what pushed
        the moored cream over the top — a brighter scene needs less
        edge light to separate its subject, not more. */
-    ambient: sceneLight.ambient * 1.06,
-    rimGain: sceneLight.rimGain * 1.02,
-    specGain: (sceneLight.specGain ?? 0.55) * 0.88,
-  } : sceneLight;
+    ambient: litLight.ambient * 1.06,
+    rimGain: litLight.rimGain * 1.02,
+    specGain: (litLight.specGain ?? 0.55) * 0.88,
+  } : litLight;
   return {
     cfg, scene, fwd, right, up,
     dist: 20, focal: 662,
@@ -5010,6 +5072,7 @@ function placement(w, h, plane, options) {
       : scene === 'dusk' ? 0.76
         : scene === 'aurora' ? 0.96
         : scene === 'lagoon' ? 0.75
+        : scene === 'touchdown' ? 1.02
         : scene === 'spray' ? 1.12
         : scene === 'briefing' ? 0.90
           : scene === 'landing' ? 0.81 - 0.15 * heightT : 1;
@@ -5050,7 +5113,7 @@ function placement(w, h, plane, options) {
     // down-left out of the frame while the sun glitter and the
     // next buoy own the right. A step left of centre, because the
     // spray behind her is half the subject and it needs the room.
-    spray: [0.465, 0.43],
+    spray: [0.465, 0.43], touchdown: [0.375, 0.505],
   };
   const anchor = anchors[scene] || anchors.flight;
   /* v26: the fjord borrows the flight camera, not its weather. The

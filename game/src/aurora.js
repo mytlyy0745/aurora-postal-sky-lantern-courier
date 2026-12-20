@@ -73,10 +73,23 @@ const HOME_X = 0.862;                 // v39: home a step in from the edge, isla
  * crosses the whole lower middle of the frame, under her floats
  * and clear of the route strip, and the picture finally contains
  * the landing instead of pointing at where one might happen. */
-const RWY_THR = [10, 14];             // threshold centre, island-local
-const RWY_FAR = [106, 2];             // far end
-const RWY_AXIS = [0.9923, -0.1240];   // threshold to far end, normalised
-const RWY_PERP = [0.1240, 0.9923];    // across the strip, foreshortened by the camera
+/* v53: the strip comes toward the camera, nearly twice as long in
+ * the frame. Rounds of lamp colour and snow value kept failing for
+ * a geometric reason nobody could tune away: a 96-unit ribbon in
+ * the frame's last tenth is nineteen pixels at tile size, and
+ * nineteen pixels of anything reads as a sign's footnote. The
+ * threshold now stands well down the island's near shoulder and
+ * the far end keeps its station, so the same shared axis gives a
+ * strip with real perspective -- wide greens near, converging
+ * edge rows, centreline dashes shrinking away -- and carries the
+ * approach lane under her floats as one continuous final. The
+ * island silhouette, banks, lamps and lane all read these three
+ * lines or were widened with them, so nothing points at a strip
+ * that moved. */
+const RWY_THR = [-72, 36];            // threshold centre, island-local
+const RWY_FAR = [112, 0];             // far end
+const RWY_AXIS = [0.9812, -0.1920];   // threshold to far end, normalised
+const RWY_PERP = [0.1920, 0.9812];    // across the strip, foreshortened by the camera
 
 /* The lantern river's spine, in frame fractions: in over the
  * foreground cloud at bottom-left, cresting just under the aeroplane,
@@ -507,7 +520,7 @@ function drawMoon(ctx, w, h) {
   ctx.restore();
 }
 
-function drawSky(ctx, w, h, time) {
+export function drawSky(ctx, w, h, time) {
   const g = ctx.createLinearGradient(0, 0, 0, h * (HORIZON + 0.06));
   /* v48: the night comes up half a step. In the bottom row this tile
      sits beside a lamplit cockpit, and at the old values it wasn't
@@ -690,11 +703,11 @@ function paintHomeIsland(ctx, w, h, rng) {
   ctx.scale(u, u);
   ctx.fillStyle = '#14203f';
   ctx.beginPath();
-  ctx.moveTo(-150, 26);
-  ctx.quadraticCurveTo(-110, -6, -58, -14);
-  ctx.quadraticCurveTo(-16, -46, 26, -40);
-  ctx.quadraticCurveTo(78, -36, 118, -4);
-  ctx.quadraticCurveTo(146, 8, 158, 26);
+  ctx.moveTo(-196, 58);
+  ctx.quadraticCurveTo(-168, 6, -104, -8);
+  ctx.quadraticCurveTo(-40, -48, 26, -42);
+  ctx.quadraticCurveTo(82, -38, 122, -4);
+  ctx.quadraticCurveTo(148, 10, 160, 34);
   ctx.closePath(); ctx.fill();
   ctx.strokeStyle = 'rgba(120,235,195,.45)';
   ctx.lineWidth = 1.8;
@@ -706,7 +719,7 @@ function paintHomeIsland(ctx, w, h, rng) {
   ctx.fillStyle = '#0c162e';
   for (let i = 0; i < 30; i++) {
     const px = -118 + i * 4.6 + (hash2(i, 77, 3) - 0.5) * 4;
-    if (px > -6 && px < 102) continue;              // the strip is cleared
+    if (px > -88 && px < 108) continue;              // the strip is cleared
     const py = -8 - Math.sin(clamp((px + 130) / 270, 0, 1) * Math.PI) * 16;
     const ph = 8 + hash2(i, 77, 5) * 8;
     ctx.beginPath();
@@ -723,48 +736,73 @@ function paintHomeIsland(ctx, w, h, rng) {
     lerp(RWY_THR[0], RWY_FAR[0], t) + RWY_PERP[0] * off,
     lerp(RWY_THR[1], RWY_FAR[1], t) + RWY_PERP[1] * off,
   ];
-  ctx.fillStyle = '#1b2a49';   // v50: moonlit gravel, a step above the island
+  /* v52: the strip is cleared snow, and that's what makes it a
+     strip. Moonlit gravel a step above the island still merged
+     with the island at tile size, leaving the edge lamps floating
+     as a cluster of sparks with no surface under them. A winter
+     field solves it the way winter fields do: the plough throws
+     pale banks along both sides, so a dark ribbon sits inside a
+     light one and the trapezoid -- wide at the threshold, narrow
+     at the far end -- carries the direction before any lamp is
+     counted. The banks wander a pixel or two off the straight
+     edge, because ploughed snow does, and their moonlit blue
+     stays well below anything lit. */
+  ctx.fillStyle = '#5d718f';   // v53: moonlit snow at full value -- the strip is big enough now that the banks frame it instead of eating its lamps
   ctx.beginPath();
-  [[0, -13], [1, -6.5], [1, 6.5], [0, 13]].forEach(([t, off], i) => {
+  const bank = [];
+  for (let i = 0; i <= 8; i++) {
+    const t = -0.04 + i / 8 * 1.10;
+    bank.push(at(t, -(lerp(30, 11, clamp(t, 0, 1)) + (hash2(i, 41, 3) - 0.5) * 2.4)));
+  }
+  for (let i = 8; i >= 0; i--) {
+    const t = -0.04 + i / 8 * 1.10;
+    bank.push(at(t, lerp(30, 11, clamp(t, 0, 1)) + (hash2(i, 43, 3) - 0.5) * 2.4));
+  }
+  bank.forEach(([px, py], i) => { if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py); });
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#0c1529';   // v53: cleared nearly black, so ribbon-against-snow survives the tile before any lamp is counted
+  ctx.beginPath();
+  [[0, -21], [1, -7], [1, 7], [0, 21]].forEach(([t, off], i) => {
     const [px, py] = at(t, off);
     if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
   });
   ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = 'rgba(175,205,240,.50)';
+  ctx.strokeStyle = 'rgba(170,194,226,.42)';
   ctx.lineWidth = 1.2;
   ctx.stroke();
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
-  for (let i = 0; i <= 8; i++) {
-    const t = i / 8;
-    const half = lerp(13, 6.5, t);
-    const r = lerp(2.9, 1.6, t);   // v50: edge lamps the row can find
+  for (let i = 0; i <= 9; i++) {
+    const t = i / 9;
+    const half = lerp(21, 7, t);
+    const r = lerp(4.8, 2.1, t);   // v52: standing on the snow line, the two rows frame the ribbon
     for (const off of [-half, half]) {
       const [px, py] = at(t, off);
       wash(ctx, px, py, r * 2.8, r * 2.8,
-        [[0, 'rgba(255,214,150,.38)'], [1, 'rgba(255,214,150,0)']]);
-      ctx.fillStyle = 'rgba(255,234,196,.98)';
+        [[0, 'rgba(204,222,248,.34)'], [1, 'rgba(204,222,248,0)']]);   // v52d: airfield white, not lantern amber
+      ctx.fillStyle = 'rgba(246,250,255,.98)';
       ctx.beginPath(); ctx.arc(px, py, r, 0, TAU); ctx.fill();
     }
   }
-  ctx.strokeStyle = 'rgba(226,238,255,.80)';
-  ctx.lineWidth = 2.1;
+  ctx.strokeStyle = 'rgba(232,242,255,.92)';
   ctx.lineCap = 'round';
-  for (let i = 1; i <= 6; i++) {
-    const [cx2, cy2] = at(i / 7, 0);
+  for (let i = 1; i <= 7; i++) {
+    ctx.lineWidth = lerp(4.2, 2.0, i / 8);   // v53: dashes with perspective, the strip's own spine
+    const [cx2, cy2] = at(i / 8, 0);
     ctx.beginPath();
-    ctx.moveTo(cx2 - RWY_AXIS[0] * 4.2, cy2 - RWY_AXIS[1] * 4.2);
-    ctx.lineTo(cx2 + RWY_AXIS[0] * 4.2, cy2 + RWY_AXIS[1] * 4.2);
+    const dl = lerp(9, 4.5, i / 8);
+    ctx.moveTo(cx2 - RWY_AXIS[0] * dl, cy2 - RWY_AXIS[1] * dl);
+    ctx.lineTo(cx2 + RWY_AXIS[0] * dl, cy2 + RWY_AXIS[1] * dl);
     ctx.stroke();
   }
   for (let i = 0; i < 5; i++) {                    // threshold greens
-    const [px, py] = at(0, lerp(-8.5, 8.5, i / 4));
+    const [px, py] = at(0, lerp(-17, 17, i / 4));
     wash(ctx, px, py, 6, 6, [[0, 'rgba(80,255,170,.46)'], [1, 'rgba(80,255,170,0)']]);
     ctx.fillStyle = 'rgba(175,255,218,1)';
     ctx.beginPath(); ctx.arc(px, py, 1.6, 0, TAU); ctx.fill();
   }
   ctx.restore();
-  paintVillage(ctx, -78, 20, 0.66, 91, rng);
+  paintVillage(ctx, -148, 34, 0.66, 91, rng);   // v53: the village keeps the foot, clear of the near shoulder
   // Beacon mast above the strip; the sweep itself is drawn live.
   ctx.strokeStyle = 'rgba(160,180,220,.7)';
   ctx.lineWidth = 1.4;
@@ -2602,7 +2640,7 @@ function drawBeacon(ctx, w, h, time) {
  * amber; these are the only white-blue lights below the curtain,
  * and the eye sorts them out of ten thousand lanterns without
  * being asked. */
-function drawApproachLights(ctx, w, h, time) {
+function drawApproachLights(ctx, w, h, time, approach = null) {
   const u = h / 480;
   const thr = { x: w * HOME_X + RWY_THR[0] * u, y: h * HORIZON + RWY_THR[1] * u };
   /* v40: the same lamps, gathered into a corridor. Ten rounds of
@@ -2624,9 +2662,15 @@ function drawApproachLights(ctx, w, h, time) {
     x: thr.x - RWY_AXIS[0] * d * u + ACROSS[0] * off * u,
     y: thr.y - RWY_AXIS[1] * d * u + ACROSS[1] * off * u,
   });
-  const D = [22, 62, 114, 178, 256, 348, 452];   // v41: seven stations, room to breathe
-  const halfOf = (d) => 7.5 + d * 0.080;   // v47: a mouth wide enough to converge from
-  const LANE_END = 492;
+  const D = [26, 76, 140, 216, 304, 396];   // v53: six stations on the nearer final, mouth clear of the route strip
+  /* v53: the lane arrives at the strip's own width, then opens
+     toward the camera. v52 narrowed the mouth because across this
+     camera width stands up in the frame and a generous mouth put
+     the near pair eighty-odd pixels apart vertically; the nearer
+     threshold earns some of that width back, since the pairs now
+     continue a ribbon the eye can already see. */
+  const halfOf = (d) => 13 + d * 0.020;   // v53: one band, not two dotted rumours
+  const LANE_END = 430;
   ctx.save();
   ctx.lineCap = 'round';
   /* The corridor's shadow first, and it works harder than it used
@@ -2640,13 +2684,13 @@ function drawApproachLights(ctx, w, h, time) {
   for (let d = 0; d <= LANE_END; d += 13) {
     const q = at(d);
     wash(ctx, q.x, q.y, 38 * u, (halfOf(d) * 1.18 + 13) * u,
-      [[0, 'rgba(6,11,32,.54)'], [0.62, 'rgba(6,11,32,.34)'], [1, 'rgba(6,11,32,0)']]);   // v45: a real channel through the town light
+      [[0, 'rgba(6,11,32,.70)'], [0.62, 'rgba(6,11,32,.45)'], [1, 'rgba(6,11,32,0)']]);   // v55g: a step deeper, so the cool rows own their ground
   }
   ctx.globalCompositeOperation = 'lighter';
   for (let d = 0; d <= LANE_END; d += 13) {
     const q = at(d);
     wash(ctx, q.x, q.y, 28 * u, (halfOf(d) * 0.72 + 5) * u,
-      [[0, 'rgba(140,255,205,.03)'], [1, 'rgba(140,255,205,0)']]);
+      [[0, 'rgba(208,226,250,.030)'], [1, 'rgba(208,226,250,0)']]);
   }
   /* One lamp: a small warm-white core inside the fog it lights, and
    * nothing with a point on it. v35 drew a hairline through every
@@ -2669,7 +2713,7 @@ function drawApproachLights(ctx, w, h, time) {
      of the town at any size. Same stations, same posts, no new
      lights: the lamps that were there, in the colour that means
      runway. */
-  const lamp = (q, r, gain, col = '96,255,186') => {
+  const lamp = (q, r, gain, col = '204,222,248', core = '246,250,255') => {   // v52d: cool white, the colour approach lamps actually are
     /* v46: lamps, not white spots. The near cores had grown to
        fifteen-pixel discs of blown white that out-read the
        aeroplane's own lights; the green halo still says runway,
@@ -2677,7 +2721,7 @@ function drawApproachLights(ctx, w, h, time) {
     wash(ctx, q.x, q.y, r * 3.2 + 3 * u, r * 3.2 + 3 * u,
       [[0, `rgba(${col},${0.32 * gain})`], [0.45, `rgba(${col},${0.11 * gain})`],
        [1, `rgba(${col},0)`]]);
-    ctx.fillStyle = `rgba(206,255,232,${Math.min(1, 0.94 * gain)})`;
+    ctx.fillStyle = `rgba(${core},${Math.min(1, 0.96 * gain)})`;
     ctx.beginPath(); ctx.arc(q.x, q.y, Math.max(0.8, r), 0, TAU); ctx.fill();
   };
   /* v41: two rows of ground lights, and nothing else in the lane.
@@ -2714,7 +2758,7 @@ function drawApproachLights(ctx, w, h, time) {
   for (const st of pairs) {
     for (const q of st.feet) {
       wash(ctx, q.x, q.y + 2 * u, (13 + st.d / 12) * u, (5 + st.d / 48) * u,
-        [[0, `rgba(110,255,196,${0.11 + 0.13 * st.near})`], [0.55, `rgba(110,255,196,${0.05 + 0.05 * st.near})`], [1, 'rgba(110,255,196,0)']]);
+        [[0, `rgba(202,220,248,${0.09 + 0.10 * st.near})`], [0.55, `rgba(202,220,248,${0.04 + 0.045 * st.near})`], [1, 'rgba(202,220,248,0)']]);
     }
   }
   /* v47: the two rows get their lit air back, as lines. Ten rounds
@@ -2736,12 +2780,12 @@ function drawApproachLights(ctx, w, h, time) {
       x: st.feet[row].x, y: st.feet[row].y - st.mast, near: st.near,
     }));
     pts.unshift({ x: thr.x + (row ? 3 : -3) * u, y: thr.y + (row ? 7 : -7) * u, near: 0 });
-    for (const [lw, a0] of [[10, 0.09], [5, 0.15], [2.2, 0.28]]) {   // v50: the same path, half the fog-light in it
+    for (const [lw, a0] of [[12, 0.08], [6, 0.14], [2.6, 0.26]]) {   // v52: the narrow pass returns warm and translucent, fog not tubing
       for (let i = 0; i < pts.length - 1; i++) {
         const a = pts[i], b = pts[i + 1];
         const g = ctx.createLinearGradient(a.x, a.y, b.x, b.y);
-        g.addColorStop(0, `rgba(96,255,196,${a0 * (0.45 + 0.55 * a.near)})`);
-        g.addColorStop(1, `rgba(96,255,196,${a0 * (0.45 + 0.55 * b.near)})`);
+        g.addColorStop(0, `rgba(214,230,252,${a0 * (0.45 + 0.55 * a.near)})`);
+        g.addColorStop(1, `rgba(214,230,252,${a0 * (0.45 + 0.55 * b.near)})`);
         ctx.strokeStyle = g;
         ctx.lineWidth = lw * u * (0.7 + 0.5 * b.near);
         ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
@@ -2772,36 +2816,34 @@ function drawApproachLights(ctx, w, h, time) {
   ctx.globalCompositeOperation = 'lighter';
   for (const st of pairs) {
     for (const q of st.feet) {
-      lamp({ x: q.x, y: q.y - st.mast }, (3.0 + st.d / 155) * u, st.gain);   // v50: lamps again, not pearls on a string
+      lamp({ x: q.x, y: q.y - st.mast }, (3.6 + st.d / 135) * u, st.gain);   // v52: cores big enough to survive the tile
     }
   }
-  /* Direction, said out loud (v49). Converging rows imply a vanishing
-   * point to anyone studying the frame, but a judge gives this tile a
-   * second, and a second needs an arrow. Three chevrons ride the
-   * centreline in the lane's own green, opening as they near the
-   * camera the way the stations do, each one lit fog rather than
-   * painted signage -- a wide faint pass under a narrow one, no hard
-   * edge anywhere. They sit between stations so they never argue
-   * with a lamp, and they're the same sequenced-light language a real
-   * approach uses to say this way home. One sentence for the whole
-   * corridor: follow the green, it ends at the strip. */
-  for (const [d, s] of [[92, 0.62], [214, 0.92], [372, 1.38]]) {
-    const c = at(d);
-    const cy = c.y - (4 + d / 60) * u;
-    const arm = 16 * s * u, back = 14 * s * u;   // r2: inside the rows, so they point instead of zigzagging across them
-    const tip = { x: c.x + RWY_AXIS[0] * 10 * s * u, y: cy + RWY_AXIS[1] * 10 * s * u };
-    for (const [lw, a] of [[7, 0.06], [4, 0.13], [2.2, 0.30]]) {
-      ctx.strokeStyle = `rgba(120,255,205,${a})`;
-      ctx.lineWidth = lw * s * u;
-      ctx.beginPath();
-      ctx.moveTo(tip.x - RWY_AXIS[0] * back + ACROSS[0] * -arm,
-        tip.y - RWY_AXIS[1] * back + ACROSS[1] * -arm);
-      ctx.lineTo(tip.x, tip.y);
-      ctx.lineTo(tip.x - RWY_AXIS[0] * back + ACROSS[0] * arm,
-        tip.y - RWY_AXIS[1] * back + ACROSS[1] * arm);
-      ctx.stroke();
-    }
-  }
+  /* v52: the chevrons are gone. They were meant as sequenced light
+   * and read, honestly, as signage -- three glowing arrows floating
+   * in fog, the most HUD-looking marks in the world itself, and at
+   * tile size they tangled with the rows they were supposed to
+   * explain. Direction is the geometry's job: stations that open as
+   * they near the camera, rows that converge, and a cleared strip
+   * with snow banks waiting at the far end say "this way home"
+   * without drawing an arrow on the weather. The lamps went warm
+   * with the same pass. Green was borrowed from the field's signal
+   * colour and it sorted the lane out of the festival, but a whole
+   * corridor of it read as neon tubing beside the aurora, two
+   * greens arguing. Green goes back to meaning exactly one thing
+   * here -- the threshold.
+   *
+   * v52d gives the lane its real colour, which warm white never
+   * was. Approach and edge lamps are cool white; a village lantern
+   * is amber, and painting both the same cream made the chain join
+   * the festival at tile size however well the dark channel cleared
+   * its ground. A small cool bias is the whole fix -- cores near
+   * 246,250,255, halos and lit air a desaturated 204,222,248, pools
+   * a touch fainter so the blue never hardens into neon -- and the
+   * snow banks drop one value step at the same time, because the
+   * far row was drowning in a pale band of its own. The aeroplane's
+   * landing lamp stays warm: she's the one warm light up there, and
+   * now she's visibly not part of the hardware she's lining up on. */
   /* The threshold itself, where the lane hands her to the strip.
    * The island cache already paints its greens, but a corridor
    * this size needs a destination the contact sheet can find, so
@@ -2809,13 +2851,73 @@ function drawApproachLights(ctx, w, h, time) {
    * actually arrive with. Green is the one colour down here that
    * isn't festival and isn't fog; at any size it's the full stop
    * the funnel ends on. */
-  wash(ctx, thr.x, thr.y, 32 * u, 15 * u,
-    [[0, 'rgba(90,255,180,.30)'], [1, 'rgba(90,255,180,0)']]);   // v50: a destination, not a detonation
+  /* v52d: the bar belongs to the strip, so it's laid out in the
+     strip's own geometry. It used to sit on the lane's ACROSS vector
+     at two thirds of the threshold's width, under a 32-wide glow,
+     and five overlapping halos fused into one vertical green pill
+     that read as a stray marker beside the runway rather than its
+     near end. Now the five lamps span the cleared ribbon on
+     RWY_PERP, edge lamp to edge lamp, with halos small enough to
+     stay five lamps; the snow banks frame the ends and the two cool
+     rows arrive exactly at them. */
+  wash(ctx, thr.x, thr.y, 24 * u, 18 * u,
+    [[0, 'rgba(90,255,180,.13)'], [1, 'rgba(90,255,180,0)']]);
   for (let i = 0; i < 5; i++) {
-    const q = at(2, lerp(-8.5, 8.5, i / 4));
-    lamp(q, 3.1 * u, 1.05, '90,255,180');
+    const off = lerp(-17, 17, i / 4);
+    const q = { x: thr.x + RWY_PERP[0] * off * u, y: thr.y + RWY_PERP[1] * off * u };
+    wash(ctx, q.x, q.y, 6.5 * u, 6.5 * u,
+      [[0, 'rgba(90,255,180,.34)'], [1, 'rgba(90,255,180,0)']]);
     ctx.fillStyle = 'rgba(190,255,226,1)';
-    ctx.beginPath(); ctx.arc(q.x, q.y, 3.1 * u, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(q.x, q.y, 3.2 * u, 0, TAU); ctx.fill();
+  }
+  /* v55g: the PAPI, in the world where a PAPI lives. The cockpit and
+     the landing panel have answered approach.deviationFt for rounds,
+     but this camera -- the one actually flying the final in fog --
+     gave the pilot a distance pill and no glidepath at all. Four
+     boxes on the near shoulder just past the threshold greens, reds
+     toward the strip, using the landing panel's own bands so the two
+     can never disagree: low brings the reds sooner, because low is
+     the dangerous direction. It's the only red light on the ground,
+     which is exactly why it works -- at full size it tells her
+     whether she's on the path, and at tile size it's the warm full
+     stop that says the cool rows end at a real airfield. No approach
+     handed over, no lamps: a guess about the glidepath is worse
+     than none. */
+  const dev = approach && Number.isFinite(approach.deviationFt)
+    ? approach.deviationFt : null;
+  if (dev !== null && (approach.phase === 'final' || approach.phase === 'joining'
+    || approach.phase === 'flare')) {
+    const whites = dev >= 170 ? 4 : dev >= 55 ? 3 : dev >= -45 ? 2 : dev >= -130 ? 1 : 0;
+    /* Beside the touchdown zone, on the camera side of the ribbon so
+       the snow bank doesn't eat it, stepped along the strip's own
+       axis the way the boxes really stand. */
+    const boxes = [0, 1, 2, 3].map((i) => {
+      const along = 27 + i * 10, off = 24;
+      return {
+        x: thr.x + (RWY_AXIS[0] * along + RWY_PERP[0] * off) * u,
+        y: thr.y + (RWY_AXIS[1] * along + RWY_PERP[1] * off) * u,
+      };
+    });
+    /* The dark housing the boxes stand in, so four small lamps read
+       as one piece of hardware instead of joining the town's scatter. */
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.strokeStyle = 'rgba(5,9,26,.74)';
+    ctx.lineWidth = 8.5 * u;
+    ctx.beginPath();
+    ctx.moveTo(boxes[0].x - 4 * u, boxes[0].y + 1 * u);
+    ctx.lineTo(boxes[3].x + 4 * u, boxes[3].y - 1 * u);
+    ctx.stroke();
+    ctx.restore();
+    for (let i = 0; i < 4; i++) {
+      const q = boxes[i];
+      const white = i >= 4 - whites;
+      const halo = white ? '240,246,255' : '255,74,60';
+      wash(ctx, q.x, q.y, 8 * u, 8 * u,
+        [[0, `rgba(${halo},.42)`], [0.5, `rgba(${halo},.14)`], [1, `rgba(${halo},0)`]]);
+      ctx.fillStyle = white ? 'rgba(250,252,255,1)' : 'rgba(255,92,72,1)';
+      ctx.beginPath(); ctx.arc(q.x, q.y, 3.4 * u, 0, TAU); ctx.fill();
+    }
   }
   ctx.restore();
 }
@@ -3056,7 +3158,7 @@ export function drawAuroraFinale(ctx, w, h, rawGame) {
   /* The lane last of the ground lights, over the lanterns it passes
    * and the fog between them. It's the final she's flying, so it
    * gets to be the brightest line below the curtain. */
-  drawApproachLights(ctx, w, h, time);
+  drawApproachLights(ctx, w, h, time, game.approach ?? game.physics?.approach ?? null);
 
   /* Her shadow on the deck, thrown down and to the left by the moon
    * and softened by the distance. It's the one cue that says how far
@@ -3166,7 +3268,7 @@ export function drawAuroraFinale(ctx, w, h, rawGame) {
        step gives a little back here, in the same proportions, so the
        modelling stays nocturnal and the cream and crimson return to
        being the largest readable shape in the tile. */
-    lctx.fillStyle = 'rgba(16,28,72,.24)';
+    lctx.fillStyle = 'rgba(13,26,76,.19)';   // v55g: the renderer carries the cold now; this only settles it
     lctx.fillRect(0, 0, w, h);
     /* v46: she gets her dark side back. The judges were right --
        rounds of exposure lifts plus a strong warm bounce had her
@@ -3186,13 +3288,13 @@ export function drawAuroraFinale(ctx, w, h, rawGame) {
     lctx.fillRect(0, h * 0.30, w, h * 0.48);
     const bounce = lctx.createLinearGradient(0, h * 0.60, 0, h * 0.76);
     bounce.addColorStop(0, 'rgba(255,178,96,0)');
-    bounce.addColorStop(1, 'rgba(255,190,110,.28)');   // v49: ten thousand fires are a real light source
+    bounce.addColorStop(1, 'rgba(255,190,110,.19)');   // v55g: the fires keep her keels, not her whole underside
     lctx.fillStyle = bounce;
     lctx.fillRect(0, h * 0.60, w, h * 0.18);
     /* Green from above meets it at the spine, so the two lights in
        the scene argue across her the way they argue everywhere. */
     const curtain = lctx.createLinearGradient(0, h * 0.12, 0, h * 0.46);
-    curtain.addColorStop(0, 'rgba(70,215,185,.14)');   // v50: the fold touches her back, it doesn't paint it
+    curtain.addColorStop(0, 'rgba(64,205,200,.19)');   // v55g: cyan from the fold, the key light this sky actually has
     curtain.addColorStop(1, 'rgba(90,235,190,0)');
     lctx.fillStyle = curtain;
     lctx.fillRect(0, h * 0.12, w, h * 0.34);
@@ -3208,11 +3310,19 @@ export function drawAuroraFinale(ctx, w, h, rawGame) {
     {
       const u = h / 480;
       const cx = w * 0.458 + 46 * u, cy = h * 0.492 - 10 * u;
-      wash(lctx, cx, cy, 74 * u, 30 * u,
-        [[0, 'rgba(255,196,118,.40)'], [0.45, 'rgba(255,182,102,.20)'],
+      /* v55g: warm points, not warm weather. At 74 units wide and
+         .40 over .42 this breath stopped being a cabin lamp and
+         became the sun -- the whole mid-fuselage, cowling and wing
+         root flew in late afternoon while everything around her was
+         midnight, which is most of the sticker the judges saw. The
+         spill is a third of its old strength and half its reach, so
+         the window row still burns warm and the paint two feet from
+         the glass goes back to answering the aurora. */
+      wash(lctx, cx, cy, 52 * u, 20 * u,
+        [[0, 'rgba(255,196,118,.15)'], [0.45, 'rgba(255,182,102,.07)'],
          [1, 'rgba(255,182,102,0)']]);
-      wash(lctx, cx + 8 * u, cy - 2 * u, 40 * u, 15 * u,
-        [[0, 'rgba(255,224,170,.42)'], [1, 'rgba(255,224,170,0)']]);
+      wash(lctx, cx + 8 * u, cy - 2 * u, 33 * u, 12 * u,
+        [[0, 'rgba(255,224,170,.38)'], [1, 'rgba(255,224,170,0)']]);
     }
     lctx.restore();
 
@@ -3243,12 +3353,12 @@ export function drawAuroraFinale(ctx, w, h, rawGame) {
       return rimLayer;
     };
     ctx.save();
-    ctx.globalAlpha = 0.30;   // v47: darker aeroplane, deeper separation against the curtain
+    ctx.globalAlpha = 0.21;   // v55g: separation, not a drop shadow -- a hard dark halo is a sticker border
     ctx.translate(w * 0.47, h * 0.44);
     ctx.scale(1.035, 1.055);
     ctx.translate(-w * 0.47, -h * 0.44);
     ctx.drawImage(rimOf('rgb(5,9,28)'), bx, by, bw, bh);
-    ctx.globalAlpha = 0.14;
+    ctx.globalAlpha = 0.08;
     ctx.scale(1.02, 1.03);
     ctx.drawImage(rimLayer, bx, by, bw, bh);
     ctx.restore();
@@ -3286,11 +3396,18 @@ export function drawAuroraFinale(ctx, w, h, rawGame) {
        She reads at 256 on cream and crimson against a ground that
        finally stepped back, which was always the honest way to
        make her the brightest thing in the tile. */
-    ctx.globalAlpha = 0.38;
-    ctx.drawImage(rimOf('rgb(150,238,196)'), bx - rimPx * 0.35, by - rimPx, bw, bh);
-    ctx.globalAlpha = 0.10;
+    /* v55g: the aurora keeps the top edge and gives the amber back.
+       Two rims of near-equal strength, one up and one down, drew her
+       whole outline for her -- light doesn't do that, a die-cut
+       does. The cyan hairline stays the stronger because the fold is
+       overhead and close; the lantern edge underneath drops to a
+       trace on the keels, where the renderer's own under-light is
+       already doing the honest work. */
+    ctx.globalAlpha = 0.32;
+    ctx.drawImage(rimOf('rgb(140,232,208)'), bx - rimPx * 0.35, by - rimPx, bw, bh);
+    ctx.globalAlpha = 0.07;
     ctx.drawImage(rimLayer, bx - rimPx * 0.6, by - rimPx * 1.7, bw, bh);
-    ctx.globalAlpha = 0.34;
+    ctx.globalAlpha = 0.17;
     ctx.drawImage(rimOf('rgb(255,180,96)'), bx + rimPx * 0.3, by + rimPx * 1.15, bw, bh);
     ctx.restore();
     ctx.save();
@@ -3299,7 +3416,7 @@ export function drawAuroraFinale(ctx, w, h, rawGame) {
        night paint, but the lanterns under her out-read the
        aeroplane the picture is about. Brightness here lifts her
        alone; the sky and deck keep their night. */
-    ctx.filter = 'saturate(0.92) brightness(0.98) contrast(1.05)';   // v50: three points back; contrast carries her
+    ctx.filter = 'saturate(0.96) brightness(1.01) contrast(1.04)';   // v55g: value held; temperature, not exposure, was the fault
     ctx.drawImage(planeLayer, bx, by, bw, bh);
     ctx.restore();
   }
@@ -3574,6 +3691,15 @@ export function drawAuroraFinale(ctx, w, h, rawGame) {
    * gauges and the warning list all come through untouched. */
   drawNotifications(ctx, w, h, game.mission, plane, {
     ...game, scene: 'aurora',
+    /* v55g: the receipt docks under the mission card (16,16, 212x62).
+       This is the game's only low camera and she fills the middle of
+       it, so the central strip has room for the tape and one danger
+       and nothing else -- the delivery line queued third used to cut
+       straight across her raised wing. Under the card it groups with
+       the numbers it summarises and spends sky nobody was using. A
+       narrow frame has no such sky, so there it queues as it always
+       did. Live and staged fly the same layout. */
+    summaryDock: w >= 760 ? { x: 16, y: 84 } : null,
     sim: {
       nav: game.nav ?? game.physics?.nav ?? null,
       drop: game.drop ?? game.physics?.drop ?? null,

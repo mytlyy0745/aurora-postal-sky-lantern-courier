@@ -133,6 +133,566 @@ ctx.fillStyle=p.type==='gold'?'#ffe3a0':'#f5b36f';
 ctx.fillRect(x,y,p.size*alpha,p.size*alpha)}
 }
 ctx.restore()}
+/* The gate answers as carpentry, not as a portal (v67).
+ *
+ * v66 rebuilt the hero gate as the structure the cruise camera had
+ * been pricing all along — two timber masts, a red beam, bunting on
+ * the high rope, six crown lanterns and the envelope banner on the
+ * low one, a lit strand inside each mast — but this file went on
+ * celebrating the pass with the bamboo circle's old shockwaves.
+ * Two expanding ellipses and a rim flash hung a cyan energy hoop
+ * over a wooden gate, and the frame argued with itself about what
+ * object the aeroplane had just threaded.
+ *
+ * So the celebration runs along the structure now, and every part
+ * of it is something the village could actually have arranged.
+ * The pass strikes the envelope banner first — a sheen sweeps the
+ * cloth and the wax seal glints — and the light travels outward
+ * from there: crown lanterns flare in order of their distance
+ * along the rope, the strands catch from the top down, the red
+ * beacons go last, and a warm pulse runs the beam and down both
+ * masts in step with them. Bunting scraps and torn paper shake off
+ * the ropes and flutter down through the opening, embers rise off
+ * whichever lanterns have lit, the keeper's pocket lanterns go up
+ * off the beam, and the reefs answer with flat rings on the water,
+ * which is the one place an expanding ellipse was ever honest.
+ * Nothing here is a circle in the sky.
+ *
+ * The geometry mirrors terrain.drawPostalGate() station for
+ * station, in that function's own units (R, the gate's ry), and
+ * the frame is recovered from what the caller already passes:
+ * world.js measures its burst from the old 0.55w/0.40h reference
+ * with ry at 0.359h, while the gate itself stands at RING_STAGE
+ * (0.468w, 0.476h, ry 0.276h), so one scale and two offsets put
+ * every flare on its own paper at hero size and at flying size
+ * alike. Keep the stations in step with drawPostalGate if the
+ * carpentry ever moves.
+ *
+ * v68: the cockpit flies at the same gate now, head-on, so a
+ * caller may hand in its own stations as burst.gate — the frame's
+ * origin and unit in pixels, plus the mast heads, bases and beam
+ * ends in that unit. Everything else (ropes, lamps, banner,
+ * strands) derives from those stations the same way in either
+ * camera, which is what keeps the celebration one piece of
+ * carpentry instead of two effects that happen to rhyme. */
+function drawGateFrameBurst(ctx, w, h, burst) {
+  const { phase, cx, cy, ry, layer = 'back', quality = 1, seed = 7 } = burst;
+  const TAU = Math.PI * 2;
+  const given = burst.gate || null;
+  const scale = ry / (h * 0.359);
+  const R = given ? given.R : h * 0.276 * scale;
+  const gx = given ? given.x : cx + (0.468 - 0.55) * w * scale;
+  const gy = given ? given.y : cy + (0.476 - 0.40) * h * scale;
+  const G = (x, y) => [gx + x * R, gy + y * R];
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const sagPt = (a, b, sag, t) => [lerp(a[0], b[0], t),
+    lerp(a[1], b[1], t) + sag * 4 * t * (1 - t)];
+  const easeOut = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
+  const front = layer === 'front';
+  /* A clipped pass still gets answered, just by fewer hands: the
+     keeper doesn't loose the whole bunting for a graze. */
+  const fuss = 0.45 + quality * 0.55;
+
+  /* The carpentry, in drawPostalGate's coordinates. */
+  const topFar = given?.topFar || [-1.12, -1.18];
+  const topNear = given?.topNear || [1.24, -1.26];
+  const baseFar = given?.baseFar || [-1.18, 0.62];
+  const baseNear = given?.baseNear || [1.34, 1.42];
+  const headFar = [topFar[0], topFar[1] - 0.02];
+  const headNear = [topNear[0], topNear[1] - 0.02];
+  const lowFar = [topFar[0] + 0.05, topFar[1] + 0.08];
+  const lowNear = [topNear[0] - 0.05, topNear[1] + 0.08];
+  const beamA = given?.beamA || [-1.44, -1.25];
+  const beamB = given?.beamB || [1.62, -1.36];
+  const beamPt = (t) => [lerp(beamA[0], beamB[0], t),
+    lerp(beamA[1], beamB[1], t) + Math.sin(t * Math.PI) * 0.05
+    - Math.pow(Math.abs(t - 0.5) * 2, 3) * 0.07];
+  const lowRope = (t) => sagPt(lowFar, lowNear, 0.09, t);
+  const highRope = (t) => sagPt(headFar, headNear, 0.06, t);
+
+  /* Every lamp the gate hangs, with the moment the light reaches
+     it. Distance is measured the way a keeper's fuse would run —
+     out along the rope from the banner, then down the strands —
+     not as the crow flies, because the eye reads the sequence off
+     the structure and a strand's low lamp catching before the
+     crown's end lamp would look like a second, unrelated event. */
+  const lamps = [];
+  for (const t of [0.070, 0.175, 0.275, 0.725, 0.825, 0.930]) {
+    const p = lowRope(t);
+    const r = (0.118 + t * 0.022) * (0.95 + hash2(t * 100 | 0, 61, 3) * 0.12);
+    lamps.push({ x: p[0], y: p[1] + 0.04 + r * 0.95, r, red: false,
+      delay: 0.02 + Math.abs(t - 0.5) * 0.17, side: 'back' });
+  }
+  for (const [top, inward, rBase, side] of [
+    [topFar, 1, 0.115, 'back'], [topNear, -1, 0.135, 'front'],
+  ]) {
+    const x = top[0] + inward * 0.20;
+    const y0 = top[1] + 0.16, y1 = 0.28;
+    for (let i = 0; i < 4; i++) {
+      const t = i / 3;
+      lamps.push({
+        x: x + inward * 0.05 * Math.sin(t * Math.PI),
+        y: y0 + 0.14 + (y1 - y0 - 0.14) * t,
+        r: rBase, red: false, delay: 0.085 + t * 0.075, side,
+      });
+    }
+  }
+  lamps.push({ x: topFar[0], y: topFar[1] - 0.10 - 0.115 * 0.85,
+    r: 0.115, red: true, delay: 0.125, side: 'back' });
+  lamps.push({ x: topNear[0], y: topNear[1] - 0.11 - 0.135 * 0.85,
+    r: 0.135, red: true, delay: 0.135, side: 'front' });
+  /* A lamp catching: up in a breath, then a long warm settle, so
+     a held frame part-way through the wave shows a frontier —
+     lamps just reached at full flare, lamps behind it still
+     glowing, lamps ahead still their ordinary selves. */
+  const caught = (delay) => {
+    const p = phase - delay;
+    if (p <= 0) return 0;
+    return clamp(p / 0.035, 0, 1)
+      * (0.30 + 0.70 * Math.pow(clamp(1 - (p - 0.04) / 0.62, 0, 1), 1.3))
+      * clamp(1 - (phase - 0.86) / 0.14, 0, 1);
+  };
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  /* The banner takes the pass first. A sheen crosses the cloth the
+     way low sun crosses it when the wind bellies it, clipped to
+     the cloth's own sagging outline, and the wax seal answers with
+     a four-point glint as the sheen reaches it. Back layer, with
+     the rest of the crown: the aeroplane crosses in front of her
+     own celebration, and the cloth shouldn't shine through a wing. */
+  if (!front) {
+    const a2 = lowRope(0.345), b2 = lowRope(0.635);
+    const bw = b2[0] - a2[0], bh = 0.36;
+    const pt2 = (t, v) => G(a2[0] + bw * t,
+      a2[1] + (b2[1] - a2[1]) * t + Math.sin(t * Math.PI) * 0.02
+      + v * bh + Math.sin(t * Math.PI) * v * 0.035);
+    const sweep = clamp((phase - 0.02) / 0.34, 0, 1);
+    if (sweep > 0 && sweep < 1) {
+      ctx.save();
+      ctx.beginPath();
+      for (let i = 0; i <= 12; i++) {
+        const p = pt2(i / 12, 0.04);
+        if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]);
+      }
+      for (let i = 12; i >= 0; i--) {
+        const p = pt2(i / 12, 0.96);
+        ctx.lineTo(p[0], p[1]);
+      }
+      ctx.closePath(); ctx.clip();
+      const [x0, y0] = pt2(0, 0), [x1] = pt2(1, 0);
+      const sx = lerp(x0 - R * 0.18, x1 + R * 0.18, easeOut(sweep));
+      const sheen = ctx.createLinearGradient(sx - R * 0.16, y0, sx + R * 0.16, y0);
+      const a = 0.34 * fuss * Math.sin(sweep * Math.PI) ** 0.5;
+      sheen.addColorStop(0, 'rgba(255,226,170,0)');
+      sheen.addColorStop(0.42, `rgba(255,216,150,${a * 0.45})`);
+      sheen.addColorStop(0.55, `rgba(255,244,205,${a})`);
+      sheen.addColorStop(1, 'rgba(255,226,170,0)');
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = sheen;
+      ctx.save();
+      ctx.translate(sx, y0); ctx.transform(1, 0, -0.38, 1, 0, 0); ctx.translate(-sx, -y0);
+      ctx.fillRect(sx - R * 0.20, y0 - R * 0.10, R * 0.40, R * 0.62);
+      ctx.restore();
+      ctx.restore();
+    }
+    /* The seal's glint, and gold shaken off the fringe. */
+    const glint = caught(0.10);
+    if (glint > 0) {
+      const [sx, sy] = pt2(0.5, 0.54);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const gr = R * (0.10 + 0.10 * glint);
+      const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, gr);
+      g.addColorStop(0, `rgba(255,240,200,${0.55 * glint * fuss})`);
+      g.addColorStop(0.4, `rgba(255,200,120,${0.32 * glint * fuss})`);
+      g.addColorStop(1, 'rgba(255,180,90,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(sx, sy, gr, 0, TAU); ctx.fill();
+      ctx.strokeStyle = `rgba(255,246,215,${0.9 * glint * fuss})`;
+      ctx.lineWidth = Math.max(1, R * 0.012);
+      for (const [dx, dy, len] of [[1, 0, 1], [0, 1, 0.72], [0.7, 0.7, 0.45], [0.7, -0.7, 0.45]]) {
+        const L = gr * 1.25 * len;
+        ctx.beginPath();
+        ctx.moveTo(sx - dx * L, sy - dy * L);
+        ctx.lineTo(sx + dx * L, sy + dy * L);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  /* Light running the timber. A warm pulse leaves the banner's
+     station in both directions along the beam, with the rope
+     under it glinting a beat behind, and a matching pulse drops
+     down each mast as its strand catches. This is the shockwave's
+     honest replacement: the eye still gets energy leaving the
+     middle of the frame, but it leaves along wood and rope, so it
+     says the structure was struck rather than that a portal
+     opened. Segment by segment, because the frontier has to be a
+     place, not a gradient the whole beam shares. */
+  const pulseAlong = (ptAt, distAt, delay, span, width, strength, rgb) => {
+    const head = clamp((phase - delay) / span, 0, 1.25);
+    if (head <= 0) return;
+    const fade = clamp(1 - (phase - delay - span * 0.9) / 0.45, 0, 1);
+    if (fade <= 0) return;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const n = 44;
+    for (let j = 0; j < n; j++) {
+      const t = (j + 0.5) / n;
+      const d = distAt(t);
+      if (d > head) continue;
+      const behind = head - d;
+      const a = strength * fade * fuss
+        * (Math.exp(-behind * 5.5) + 0.22 * Math.exp(-behind * 1.4));
+      if (a < 0.012) continue;
+      const p = G(...ptAt(j / n)), q = G(...ptAt((j + 1) / n));
+      for (const [wd, k] of [[width * 3.2, 0.30], [width, 1]]) {
+        ctx.strokeStyle = `rgba(${rgb},${a * k})`;
+        ctx.lineWidth = Math.max(0.7, wd * R);
+        ctx.beginPath(); ctx.moveTo(p[0], p[1]); ctx.lineTo(q[0], q[1]); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  };
+  if (!front) {
+    pulseAlong(beamPt, (t) => Math.abs(t - 0.49) * 2, 0.015, 0.20, 0.018, 0.72, '255,214,145');
+    pulseAlong(lowRope, (t) => Math.abs(t - 0.49) * 2, 0.035, 0.20, 0.011, 0.75, '255,206,128');
+    pulseAlong(highRope, (t) => Math.abs(t - 0.49) * 2, 0.055, 0.20, 0.008, 0.5, '255,220,165');
+    pulseAlong((t) => [lerp(topFar[0], baseFar[0], t) + 0.07,
+      lerp(topFar[1], baseFar[1], t)], (t) => t, 0.09, 0.26, 0.013, 0.65, '255,206,128');
+  } else {
+    pulseAlong((t) => [lerp(topNear[0], baseNear[0], t) - 0.08,
+      lerp(topNear[1], baseNear[1], t)], (t) => t, 0.09, 0.30, 0.015, 0.7, '255,206,128');
+  }
+
+  /* The lamps themselves, each on its own paper. A soft halo, a
+     hot core low in the lantern where the candle sits, and — only
+     while a lamp is freshly caught — a short four-point sparkle,
+     which is what makes the frontier readable in a still: the
+     lamps the light just reached are the ones still twinkling. */
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const [i, lamp] of lamps.entries()) {
+    if ((lamp.side === 'front') !== front) continue;
+    const a = caught(lamp.delay);
+    if (a <= 0) continue;
+    const [x, y] = G(lamp.x, lamp.y);
+    const r = lamp.r * R;
+    const rgb = lamp.red ? '255,120,78' : '255,190,105';
+    const haloR = r * (1.9 + 0.9 * a);
+    const g = ctx.createRadialGradient(x, y, r * 0.2, x, y, haloR);
+    g.addColorStop(0, `rgba(${rgb},${0.30 * a * fuss})`);
+    g.addColorStop(0.45, `rgba(${rgb},${0.12 * a * fuss})`);
+    g.addColorStop(1, `rgba(${rgb},0)`);
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, haloR, 0, TAU); ctx.fill();
+    ctx.fillStyle = `rgba(255,244,205,${0.42 * a * fuss})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y + r * 0.30, r * 0.22, r * 0.36, 0, 0, TAU);
+    ctx.fill();
+    const fresh = clamp(1 - (phase - lamp.delay) / 0.30, 0, 1);
+    if (fresh > 0.15) {
+      const L = r * (0.8 + 0.8 * fresh) * (0.8 + hash2(i, seed, 5) * 0.4);
+      ctx.strokeStyle = `rgba(255,238,196,${0.55 * fresh * a * fuss})`;
+      ctx.lineWidth = Math.max(0.8, R * 0.010);
+      for (const [dx, dy, k] of [[1, 0, 1], [0, 1, 0.78]]) {
+        ctx.beginPath();
+        ctx.moveTo(x - dx * L * k, y - dy * L * k);
+        ctx.lineTo(x + dx * L * k, y + dy * L * k);
+        ctx.stroke();
+      }
+    }
+  }
+  ctx.restore();
+
+  /* Embers off the paper that has lit, rising the way lantern heat
+     does and drifting a little way out of the frame. Warm only —
+     the mint in the old palette belonged to the shockwave, and a
+     teal spark off an amber lantern is the portal sneaking back
+     in through the particles. Hashed, like everything here, so a
+     held screenshot and a live pass throw the same set. */
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const emberRgb = ['255,217,143', '255,217,143', '255,178,110',
+    '255,238,200', '255,150,105', '255,196,120'];
+  const emberCount = Math.round((34 + quality * 30) * fuss) + 14;
+  for (let i = 0; i < emberCount; i++) {
+    const lamp = lamps[Math.floor(hash2(i, seed, 11) * lamps.length) % lamps.length];
+    if ((lamp.side === 'front') !== front) continue;
+    const age = (phase - lamp.delay - hash2(i, seed, 13) * 0.10) * RING_BURST_SECONDS;
+    const life = 0.7 + hash2(i, seed, 17) * 0.9;
+    if (age <= 0 || age > life) continue;
+    const q = age / life;
+    const out = lamp.x < 0.06 ? -1 : 1;
+    const vx = (out * (0.10 + hash2(i, seed, 19) * 0.38)
+      + (hash2(i, seed, 23) - 0.5) * 0.22) * R;
+    const vy = -(0.24 + hash2(i, seed, 29) * 0.55) * R;
+    const [ox, oy] = G(lamp.x + (hash2(i, seed, 31) - 0.5) * lamp.r * 1.2,
+      lamp.y - lamp.r * 0.4);
+    const x = ox + vx * age * (1 - q * 0.35)
+      + Math.sin(age * 5 + i * 2.3) * R * 0.03 * q;
+    const y = oy + vy * age * (1 - q * 0.30) + R * 0.10 * age * age;
+    const rgb = emberRgb[Math.floor(hash2(i, seed, 37) * emberRgb.length) % emberRgb.length];
+    const a = Math.pow(1 - q, 1.1) * clamp(age / 0.06, 0, 1)
+      * (0.55 + hash2(i, seed, 41) * 0.45);
+    const size = (0.008 + hash2(i, seed, 43) * 0.014) * R * (front ? 1.2 : 1);
+    if (hash2(i, seed, 47) < 0.5) {
+      ctx.strokeStyle = `rgba(${rgb},${a * 0.55})`;
+      ctx.lineWidth = size * 0.8;
+      ctx.beginPath();
+      ctx.moveTo(x - vx * 0.045, y - vy * 0.045);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+    }
+    ctx.fillStyle = `rgba(${rgb},${a * 0.22})`;
+    ctx.beginPath(); ctx.arc(x, y, size * 2.4, 0, TAU); ctx.fill();
+    ctx.fillStyle = `rgba(${rgb},${a})`;
+    ctx.beginPath(); ctx.arc(x, y, size, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
+
+  /* Bunting scraps and torn paper, shaken off the ropes as the
+     pulse passes and fluttering down through the opening. This is
+     the part a still frame keeps: coloured paper in the air under
+     the beam says a festival was disturbed, where a glow alone
+     could be any game's explosion. Real little physics — an
+     upward pop, gravity, a sideways sway that grows as the scrap
+     settles into its fall, and a tumble that foreshortens it — all
+     hashed per scrap, so the set is the same every time this
+     phase is painted. The near pennant throws its own few in the
+     front layer, in front of the near mast, for depth. */
+  const flagCols = ['#c95f4c', '#2fae9f', '#e8bd63', '#a34e6e', '#6883c4',
+    '#e88a5a', '#f0dcb0', '#b23a2e'];
+  const scraps = Math.round(38 + quality * 40);
+  for (let i = 0; i < scraps; i++) {
+    const nearScrap = i >= scraps - 7;
+    if (nearScrap !== front) continue;
+    const t = nearScrap ? 0.94 + hash2(i, seed, 53) * 0.06
+      : 0.03 + hash2(i, seed, 53) * 0.94;
+    const rope = hash2(i, seed, 59) < 0.68 ? highRope : lowRope;
+    const origin = nearScrap
+      ? [topNear[0] + 0.10 + hash2(i, seed, 61) * 0.24, topNear[1] + 0.08]
+      : rope(t);
+    const delay = nearScrap ? 0.10
+      : 0.03 + Math.abs(t - 0.49) * 0.16 + hash2(i, seed, 67) * 0.04;
+    const age = (phase - delay) * RING_BURST_SECONDS;
+    if (age <= 0) continue;
+    const [ox, oy] = G(origin[0], origin[1] + 0.03
+      + (hash2(i, seed, 131) < 0.42 ? 0.16 + hash2(i, seed, 137) * 0.14 : 0));
+    const vx = ((hash2(i, seed, 71) - 0.5) * 0.85
+      + (t - 0.49) * 0.38) * R;
+    const pop = (0.10 + hash2(i, seed, 73) * 0.42) * R;
+    const x = ox + vx * age * Math.exp(-age * 0.7)
+      + Math.sin(age * (4 + hash2(i, seed, 79) * 4) + i * 1.9)
+        * R * 0.07 * clamp(age / 0.5, 0, 1);
+    const y = oy - pop * age * Math.exp(-age * 1.1)
+      + R * (0.55 + hash2(i, seed, 83) * 0.35) * age * age * 0.62
+      + R * 0.16 * age;
+    const s = R * (0.042 + hash2(i, seed, 89) * 0.046) * (front ? 1.25 : 1);
+    const alpha = clamp(age / 0.05, 0, 1)
+      * clamp(1 - (phase - 0.80) / 0.20, 0, 1);
+    if (alpha <= 0) continue;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(hash2(i, seed, 97) * TAU
+      + age * (2.5 + hash2(i, seed, 101) * 6) * (i % 2 ? 1 : -1));
+    ctx.scale(Math.max(0.22, Math.abs(Math.cos(age * 7 + i * 2.7))), 1);
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = flagCols[Math.floor(hash2(i, seed, 103) * flagCols.length) % flagCols.length];
+    if (hash2(i, seed, 107) < 0.55) {
+      /* A pennant torn off its string, point and all. */
+      ctx.beginPath();
+      ctx.moveTo(-s, -s * 0.55); ctx.lineTo(s, -s * 0.42);
+      ctx.lineTo(s * 0.1, s * 1.05);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(12,16,38,.32)';
+      ctx.beginPath();
+      ctx.moveTo(0, -s * 0.5); ctx.lineTo(s, -s * 0.42);
+      ctx.lineTo(s * 0.1, s * 1.05);
+      ctx.closePath(); ctx.fill();
+    } else {
+      ctx.fillRect(-s * 0.85, -s * 0.5, s * 1.7, s);
+      ctx.fillStyle = 'rgba(255,244,214,.85)';
+      ctx.fillRect(-s * 0.85, -s * 0.5, s * 1.7, s * 0.30);
+    }
+    ctx.restore();
+  }
+
+  /* The keeper's pocket lanterns, loosed off the beam as the pulse
+     reaches them. Four is enough — they're punctuation, and the
+     gate's own paper is the sentence. */
+  if (!front) {
+    for (const [i, t] of [0.18, 0.40, 0.60, 0.84].entries()) {
+      if (quality < 0.45 && i % 2) continue;
+      const age = (phase - 0.05 - Math.abs(t - 0.49) * 0.14) * RING_BURST_SECONDS;
+      if (age <= 0) continue;
+      const p = beamPt(t);
+      const [ox, oy] = G(p[0], p[1] - 0.10);
+      const x = ox + (hash2(i, seed, 109) - 0.35) * R * 0.22 * age
+        + Math.sin(age * 2.4 + i * 2.1) * R * 0.04;
+      const y = oy - R * (0.30 + hash2(i, seed, 113) * 0.16) * age
+        * (1 + age * 0.35);
+      const s = R * (0.055 + hash2(i, seed, 127) * 0.025);
+      const alpha = clamp(age / 0.08, 0, 1)
+        * clamp(1 - (phase - 0.88) / 0.12, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.globalCompositeOperation = 'lighter';
+      const g = ctx.createRadialGradient(x, y, 0, x, y, s * 2.6);
+      g.addColorStop(0, 'rgba(255,196,115,.55)');
+      g.addColorStop(1, 'rgba(255,170,90,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(x, y, s * 2.6, 0, TAU); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.translate(x, y);
+      ctx.rotate(Math.sin(age * 2.8 + i) * 0.16);
+      ctx.fillStyle = '#ffa833';
+      ctx.beginPath(); ctx.ellipse(0, 0, s * 0.78, s, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(255,248,216,.95)';
+      ctx.beginPath(); ctx.ellipse(0, s * 0.30, s * 0.26, s * 0.42, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#7e2b3a';
+      ctx.fillRect(-s * 0.42, -s * 1.12, s * 0.84, s * 0.22);
+      ctx.fillRect(-s * 0.42, s * 0.92, s * 0.84, s * 0.22);
+      ctx.restore();
+    }
+  }
+
+  /* The water answers last, flat rings spreading from the reefs
+     the masts stand on. An ellipse belongs on a surface; it was
+     only ever wrong hanging in the sky. */
+  for (const [base, side, delay] of [[baseFar, 'back', 0.16], [baseNear, 'front', 0.19]]) {
+    if ((side === 'front') !== front) continue;
+    const [x, y] = G(base[0], base[1] + 0.10);
+    for (let i = 0; i < 3; i++) {
+      const p = clamp((phase - delay - i * 0.13) / 0.62, 0, 1);
+      if (p <= 0 || p >= 1) continue;
+      const rr = R * (0.34 + easeOut(p) * 0.85);
+      ctx.strokeStyle = `rgba(255,206,140,${Math.pow(1 - p, 1.3) * 0.5 * fuss})`;
+      ctx.lineWidth = Math.max(1, R * 0.016 * (1 - p * 0.5));
+      ctx.beginPath();
+      ctx.ellipse(x, y, rr, rr * 0.20, -0.03, 0, TAU);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+/* The figure both seats share: the gate's burst and the cockpit's
+   rim burst celebrate differently, but the score they float is one
+   piece of type, so it lives in one place. */
+function drawBurstScore(ctx, burst) {
+  const { phase, cx, cy, rx, ry, label = '', labelX = cx, labelY = cy - ry * 0.6 } = burst;
+  const layer = 'front';
+  const TAU = Math.PI * 2;
+  /* The score, big enough to be the reward rather than a footnote on
+     a chip. It pops out of the gate with a little overshoot, settles,
+     and floats up while it fades; a dark casing under the gold keeps
+     it readable over lanterns, sky and wing alike. The caller passes
+     the exact figure the mission awarded, combo included. */
+  if (layer === 'front' && label) {
+    const alpha = clamp(phase / 0.045, 0, 1)
+      * (phase > 0.66 ? clamp(1 - (phase - 0.66) / 0.34, 0, 1) : 1);
+    if (alpha > 0) {
+      const t = clamp(phase / 0.18, 0, 1);
+      const c1 = 1.70158;
+      const pop = 1 + (c1 + 1) * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+      const scale = 0.58 + 0.42 * pop;
+      const rise = 38 * (1 - Math.pow(1 - phase, 2));
+      /* rx is the turned gate's true half-width now, a fifth narrower
+         than the old screen ellipse at the same height, so the
+         figure's share of it grows to hold the score at poster size.
+         The offset below grew for the same reason: the near arc at
+         the label's height sits almost exactly where the old ellipse
+         did, and the composition that kept the number in clean dark
+         air shouldn't drift left onto the wing just because the
+         reference radius got honest. */
+      const size = clamp(rx * 0.29, 28, 48);
+      ctx.save();
+      /* Upper right of the mouth, not dead centre (v23). Centred, the
+         figure hung straight over the fuselage and the eye had to
+         choose between the reward and the aeroplane; up and to the
+         side it sits in clean dark air, well clear of the wing, and
+         it can afford to be bigger because it isn't fighting
+         anything. The offset scales with the gate, so a live pass at
+         flying size keeps the same relationship. */
+      /* V34 brings the figure home. The v23 offset parked it in
+         clean air north-east of the paper, which was right when the
+         aeroplane filled the mouth; she flies inside the gate now,
+         and the score out there read as somebody else's reward.
+         A third of the old reach puts it over her shoulder, inside
+         the ring's upper mouth, where the inner echoes are already
+         gathering — the caller's labelX names the aeroplane, this
+         only steps aside far enough to clear the wing. */
+      ctx.translate(labelX + rx * 0.30, labelY - ry * 0.08 - rise);
+      ctx.scale(scale, scale);
+      ctx.globalAlpha = alpha;
+      ctx.textAlign = 'center';
+      ctx.font = `900 ${size}px Georgia,serif`;
+      /* A dark pool behind the figure, laid down before any gold.
+         The label hangs in the busiest part of the frame — lit
+         lanterns, embers and the cream wing all sit within a few
+         pixels of it — and gold type with a thin casing simply
+         joined that brightness instead of standing out from it.
+         Knocking the background down in a soft ellipse is what
+         buys the contrast; the falloff is long and the shape hugs
+         the measured text, so it reads as shade inside the ring's
+         mouth rather than a plaque stuck over the painting. */
+      const textHalf = ctx.measureText(label).width / 2;
+      ctx.save();
+      ctx.translate(0, -size * 0.34);
+      ctx.scale(1, 0.52);
+      /* Tighter pool to match the closer station: the old radius
+         was sized for empty sky, and in the mouth it would have
+         dimmed a hand's breadth of lanterns above the figure. */
+      const poolR = textHalf + size * 0.78;
+      const pool = ctx.createRadialGradient(0, 0, 0, 0, 0, poolR);
+      pool.addColorStop(0, 'rgba(7,11,30,.90)');
+      pool.addColorStop(0.52, 'rgba(8,13,34,.64)');
+      pool.addColorStop(0.80, 'rgba(10,16,40,.36)');
+      pool.addColorStop(1, 'rgba(10,16,40,0)');
+      ctx.fillStyle = pool;
+      ctx.beginPath(); ctx.arc(0, 0, poolR, 0, TAU); ctx.fill();
+      ctx.restore();
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(24,16,22,.92)';
+      ctx.lineWidth = size * 0.16;
+      ctx.strokeText(label, 0, 0);
+      const gold = ctx.createLinearGradient(0, -size, 0, size * 0.15);
+      gold.addColorStop(0, '#fff7e0');
+      gold.addColorStop(0.5, '#ffd98f');
+      gold.addColorStop(1, '#e8a94e');
+      ctx.shadowColor = 'rgba(255,190,100,.85)';
+      ctx.shadowBlur = 8;
+      ctx.fillStyle = gold;
+      ctx.fillText(label, 0, 0);
+      ctx.shadowBlur = 0;
+      // A short brass rule and two diamonds, the HUD's own punctuation,
+      // so the number reads as stamped on rather than typed over.
+      const half = ctx.measureText(label).width / 2;
+      const ruleY = size * 0.30;
+      const rule = ctx.createLinearGradient(-half, 0, half, 0);
+      rule.addColorStop(0, 'rgba(255,200,117,0)');
+      rule.addColorStop(0.5, 'rgba(255,214,150,.95)');
+      rule.addColorStop(1, 'rgba(255,200,117,0)');
+      ctx.fillStyle = rule;
+      ctx.fillRect(-half, ruleY, half * 2, 1.8);
+      ctx.fillStyle = '#ffe1a6';
+      for (const side of [-1, 1]) {
+        ctx.save();
+        ctx.translate(side * (half + 9), ruleY + 1);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillRect(-3, -3, 6, 6);
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+  }
+}
+
 /* The burst itself, in two layers. The flash, the shockwaves and the
    far rim's embers go down before the aeroplane; the near rim throws
    its embers and torn paper in front of the floats, and the score
@@ -159,6 +719,16 @@ export function drawRingBurst(ctx, w, h, burst) {
     quality = 1, label = '', seed = 7, labelX = cx, labelY = cy - ry * 0.6,
   } = burst;
   if (phase === null || phase === undefined || phase < 0 || phase > 1) return;
+  /* v67: a caller that passes the world sampler is celebrating on
+     the built gate, so its burst runs along the carpentry above.
+     v68 adds the cockpit, which passes its head-on stations as
+     burst.gate instead of a sampler. The rim geometry below is
+     kept only as the fallback for a caller with neither. */
+  if (gatePoint || burst.gate) {
+    drawGateFrameBurst(ctx, w, h, burst);
+    if (layer === 'front') drawBurstScore(ctx, burst);
+    return;
+  }
   const TAU = Math.PI * 2;
   const easeOut = (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3);
   /* [x, y, k, z] either way: k the perspective scale at that point,
@@ -520,109 +1090,7 @@ export function drawRingBurst(ctx, w, h, burst) {
     ctx.restore();
   }
 
-  /* The score, big enough to be the reward rather than a footnote on
-     a chip. It pops out of the gate with a little overshoot, settles,
-     and floats up while it fades; a dark casing under the gold keeps
-     it readable over lanterns, sky and wing alike. The caller passes
-     the exact figure the mission awarded, combo included. */
-  if (layer === 'front' && label) {
-    const alpha = clamp(phase / 0.045, 0, 1)
-      * (phase > 0.66 ? clamp(1 - (phase - 0.66) / 0.34, 0, 1) : 1);
-    if (alpha > 0) {
-      const t = clamp(phase / 0.18, 0, 1);
-      const c1 = 1.70158;
-      const pop = 1 + (c1 + 1) * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
-      const scale = 0.58 + 0.42 * pop;
-      const rise = 38 * (1 - Math.pow(1 - phase, 2));
-      /* rx is the turned gate's true half-width now, a fifth narrower
-         than the old screen ellipse at the same height, so the
-         figure's share of it grows to hold the score at poster size.
-         The offset below grew for the same reason: the near arc at
-         the label's height sits almost exactly where the old ellipse
-         did, and the composition that kept the number in clean dark
-         air shouldn't drift left onto the wing just because the
-         reference radius got honest. */
-      const size = clamp(rx * 0.29, 28, 48);
-      ctx.save();
-      /* Upper right of the mouth, not dead centre (v23). Centred, the
-         figure hung straight over the fuselage and the eye had to
-         choose between the reward and the aeroplane; up and to the
-         side it sits in clean dark air, well clear of the wing, and
-         it can afford to be bigger because it isn't fighting
-         anything. The offset scales with the gate, so a live pass at
-         flying size keeps the same relationship. */
-      /* V34 brings the figure home. The v23 offset parked it in
-         clean air north-east of the paper, which was right when the
-         aeroplane filled the mouth; she flies inside the gate now,
-         and the score out there read as somebody else's reward.
-         A third of the old reach puts it over her shoulder, inside
-         the ring's upper mouth, where the inner echoes are already
-         gathering — the caller's labelX names the aeroplane, this
-         only steps aside far enough to clear the wing. */
-      ctx.translate(labelX + rx * 0.30, labelY - ry * 0.08 - rise);
-      ctx.scale(scale, scale);
-      ctx.globalAlpha = alpha;
-      ctx.textAlign = 'center';
-      ctx.font = `900 ${size}px Georgia,serif`;
-      /* A dark pool behind the figure, laid down before any gold.
-         The label hangs in the busiest part of the frame — lit
-         lanterns, embers and the cream wing all sit within a few
-         pixels of it — and gold type with a thin casing simply
-         joined that brightness instead of standing out from it.
-         Knocking the background down in a soft ellipse is what
-         buys the contrast; the falloff is long and the shape hugs
-         the measured text, so it reads as shade inside the ring's
-         mouth rather than a plaque stuck over the painting. */
-      const textHalf = ctx.measureText(label).width / 2;
-      ctx.save();
-      ctx.translate(0, -size * 0.34);
-      ctx.scale(1, 0.52);
-      /* Tighter pool to match the closer station: the old radius
-         was sized for empty sky, and in the mouth it would have
-         dimmed a hand's breadth of lanterns above the figure. */
-      const poolR = textHalf + size * 0.78;
-      const pool = ctx.createRadialGradient(0, 0, 0, 0, 0, poolR);
-      pool.addColorStop(0, 'rgba(7,11,30,.90)');
-      pool.addColorStop(0.52, 'rgba(8,13,34,.64)');
-      pool.addColorStop(0.80, 'rgba(10,16,40,.36)');
-      pool.addColorStop(1, 'rgba(10,16,40,0)');
-      ctx.fillStyle = pool;
-      ctx.beginPath(); ctx.arc(0, 0, poolR, 0, TAU); ctx.fill();
-      ctx.restore();
-      ctx.lineJoin = 'round';
-      ctx.strokeStyle = 'rgba(24,16,22,.92)';
-      ctx.lineWidth = size * 0.16;
-      ctx.strokeText(label, 0, 0);
-      const gold = ctx.createLinearGradient(0, -size, 0, size * 0.15);
-      gold.addColorStop(0, '#fff7e0');
-      gold.addColorStop(0.5, '#ffd98f');
-      gold.addColorStop(1, '#e8a94e');
-      ctx.shadowColor = 'rgba(255,190,100,.85)';
-      ctx.shadowBlur = 8;
-      ctx.fillStyle = gold;
-      ctx.fillText(label, 0, 0);
-      ctx.shadowBlur = 0;
-      // A short brass rule and two diamonds, the HUD's own punctuation,
-      // so the number reads as stamped on rather than typed over.
-      const half = ctx.measureText(label).width / 2;
-      const ruleY = size * 0.30;
-      const rule = ctx.createLinearGradient(-half, 0, half, 0);
-      rule.addColorStop(0, 'rgba(255,200,117,0)');
-      rule.addColorStop(0.5, 'rgba(255,214,150,.95)');
-      rule.addColorStop(1, 'rgba(255,200,117,0)');
-      ctx.fillStyle = rule;
-      ctx.fillRect(-half, ruleY, half * 2, 1.8);
-      ctx.fillStyle = '#ffe1a6';
-      for (const side of [-1, 1]) {
-        ctx.save();
-        ctx.translate(side * (half + 9), ruleY + 1);
-        ctx.rotate(Math.PI / 4);
-        ctx.fillRect(-3, -3, 6, 6);
-        ctx.restore();
-      }
-      ctx.restore();
-    }
-  }
+  if (layer === 'front') drawBurstScore(ctx, burst);
   ctx.restore();
 }
 

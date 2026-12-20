@@ -1,6 +1,6 @@
 [
-  { "name": "1-lagoon.jpg", "query": "?shot=lagoon" },
-  { "name": "2-flight.jpg", "query": "?shot=flight" },
-  { "name": "3-cockpit.jpg", "query": "?shot=cockpit" },
-  { "name": "4-aurora.jpg", "query": "?shot=aurora" }
+  {"name": "1-lagoon.jpg", "query": "?shot=lagoon"},
+  {"name": "2-flight.jpg", "query": "?shot=flight"},
+  {"name": "3-cockpit.jpg", "query": "?shot=cockpit"},
+  {"name": "4-touchdown.jpg", "query": "?shot=touchdown"}
 ]

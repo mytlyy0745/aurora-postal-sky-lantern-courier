@@ -43,7 +43,28 @@ export function flightDynamics(plane, controls, dt) {
   p.pitchTarget = controls.pitch;
   p.throttleTarget = controls.throttle;
   p.bank += (p.bankTarget * 32 - p.bank) * Math.min(1, step * 2.9);
-  p.pitch += (p.pitchTarget * 16 - p.pitch) * Math.min(1, step * 2.5);
+  /* She holds an attitude the way a trimmed aeroplane does, and
+   * this used to be the one place she didn't (v54, measured rather
+   * than felt). Pitch answered and centred at the same 2.5/s, so
+   * the nose was back at nought four tenths of a second after the
+   * key came up — while the flight path in physics.js needs about
+   * half a second more to follow it. On final that made the flare
+   * a timing trick instead of a manoeuvre: there was no attitude
+   * between full climb and level that a keyboard could actually
+   * hold, a 0.4 s tap peaked at 8° and had already given it back
+   * before the sink responded, and the autopilot's handover at
+   * 185 ft levelled the nose by itself if the pilot's hands were
+   * a beat late. Asking still answers at full rate, at any speed
+   * the authority in physics.js allows; letting go now eases
+   * toward trim over about a second and a half, which is long
+   * enough to tap in six degrees and watch the sink settle, and
+   * short enough that she never wanders off climbing on her own.
+   * Bank keeps its old centring on purpose: a wing that stayed
+   * down would keep turning her, and nobody asked for that. The
+   * autopilot barely notices — it flies a climb rate with a
+   * standing demand, so it's almost never asking for nought. */
+  const pitchRate = Math.abs(p.pitchTarget) > 0.03 ? 2.5 : 0.7;
+  p.pitch += (p.pitchTarget * 16 - p.pitch) * Math.min(1, step * pitchRate);
   p.throttle = clamp(p.throttle + p.throttleTarget * step * .32, 0, 1);
   const lift = clamp((p.speed - 32) / 68, 0, 1.35);
   const acceleration = (p.throttle * .46 - .12 - (p.speed > 115 ? .10 : 0)) * step * 18;

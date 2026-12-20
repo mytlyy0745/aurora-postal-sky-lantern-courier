@@ -51,6 +51,7 @@ import {
 import { HOME } from './missions.js';
 import { drawAircraft } from './aircraft-render.js';
 import { roundRect } from './instruments.js';
+import { drawRadioStrip } from './radio.js';
 
 const TAU = Math.PI * 2;
 const FT = 0.3048;              // feet to metres, the only unit change here
@@ -67,7 +68,9 @@ const TRADEOFF_MIN_SEC = 2.5;
  * near enough that aiming is a real activity, far enough that she
  * isn't ambushed by the window. */
 const DROP_ADVICE_SEC = 9;
-const RING_R_M = 62;            // the bamboo itself; the scored gate is wider
+const RING_R_M = 62;            // the old hoop's radius; the guide label still stations by it
+const GATE_HALF_M = 68;         // mast axes either side of the scored centre
+const GATE_TOP_M = 55;          // mast heads above the centre; the beam crosses at +58
 const rad = (d) => d * Math.PI / 180;
 
 /* ------------------------------------------------------------------ */
@@ -173,15 +176,48 @@ const LIGHTS = {
  * the ring gets the size the pilot is actually aiming at while the
  * island under it and the buoy line converging between them keep
  * their depth. */
-function makeCamera(w, h, plane) {
-  const bank = plane.bank || 0;
+/* The camera's own attitude, kept between frames (v62). This view
+ * used to be stateless — roll, lens shift and look-down all read
+ * straight off the aeroplane's bank and pitch — and that sounds
+ * honest until the air gets rough. physics.js shakes the aeroplane
+ * herself with buffet and turbulence, several degrees at four to
+ * six cycles a second, so a stateless camera shook the horizon,
+ * the sea and the gate by exactly as much and left the courier
+ * looking bolted to the glass: the world did the shuddering, which
+ * is the one thing a real chase aeroplane never does, and it's
+ * worst in the stall, the moment the pilot most needs a steady
+ * horizon to recover against. The offsets now follow the attitude
+ * through a short low-pass, which costs a turn's composition about
+ * a fifth of a second of arrival — the chase lag this file always
+ * claimed to have — while it roughly halves the horizon's buffet
+ * swing and takes most of the frame-to-frame jump out of it, so the
+ * aeroplane visibly works against a calm frame.
+ * Heading and position stay direct: lagging those wouldn't steady
+ * anything, it would only slide the destination. A gap in the
+ * clock — coming back from the cockpit, a pause, a staged frame
+ * whose time never advances — snaps instead of easing across it,
+ * because a camera that glides in from where another view left it
+ * is fighting the pilot in a new way. */
+let camAttitude = null;
+function makeCamera(w, h, plane, time = 0) {
+  const dt = camAttitude ? time - camAttitude.t : 0;
+  if (!camAttitude || !(dt > 0) || dt > 0.25) {
+    camAttitude = { t: time, bank: plane.bank || 0, pitch: plane.pitch || 0, vs: plane.verticalSpeed || 0 };
+  } else {
+    const k = 1 - Math.exp(-dt * 4.5);
+    camAttitude.t = time;
+    camAttitude.bank += ((plane.bank || 0) - camAttitude.bank) * k;
+    camAttitude.pitch += ((plane.pitch || 0) - camAttitude.pitch) * k;
+    camAttitude.vs += ((plane.verticalSpeed || 0) - camAttitude.vs) * k;
+  }
+  const bank = camAttitude.bank;
   const heading = (plane.heading || 0) - bank * 0.16;
   /* Low down the camera levels out, because the sea is already
    * filling the frame and the islands deserve to loom; at cruise
    * it looks down enough to keep the country in the picture. */
   const pitchDown = clamp(lerp(4.5, 11.8, clamp((plane.altitude || 0) / 950, 0, 1))
-    - (plane.pitch || 0) * 0.35
-    - clamp(plane.verticalSpeed || 0, -6, 6) * 0.42, 3, 23);
+    - camAttitude.pitch * 0.35
+    - clamp(camAttitude.vs, -6, 6) * 0.42, 3, 23);
   const roll = bank * 0.32;
   const H = rad(heading), P = rad(pitchDown), R = rad(roll);
   const fwdH = [Math.sin(H), -Math.cos(H), 0];
@@ -309,10 +345,25 @@ function routeWorld(route) {
     const c = chartToWorld([cx, cy]);
     const from = stops[Math.min(i, stops.length - 1)] || home;
     const n = Math.hypot(c.x - from.x, c.y - from.y) || 1;
-    return {
-      ...c, altFt, i,
-      nx: (c.x - from.x) / n, ny: (c.y - from.y) / n,
+    const nx = (c.x - from.x) / n, ny = (c.y - from.y) / n;
+    /* Where the gate actually stands (v72): each mast's foot, its
+     * two trestle legs splayed along the normal and its guy anchor,
+     * with the real terrain height under every one. Solved once per
+     * route here, because drawGate runs per frame and the ground
+     * doesn't move — and because a foot that found the water by
+     * screen arithmetic would be a sticker again. */
+    const at = (cross, along) => {
+      const x = c.x - ny * cross + nx * along;
+      const y = c.y + nx * cross + ny * along;
+      return { x, y, g: terrainHeightAt(x, y, route) };
     };
+    const feet = [-1, 1].map((side) => ({
+      side,
+      main: at(side * GATE_HALF_M, 0),
+      legs: [-1, 1].map((d) => at(side * (GATE_HALF_M + 7), d * 27)),
+      anchor: at(side * (GATE_HALF_M + 62), 36),
+    }));
+    return { ...c, altFt, i, nx, ny, feet };
   });
 
   /* Villages: up to sixteen houses gathered on the flat near each
@@ -1055,159 +1106,551 @@ function drawStrip(ctx, cam, L, world, time) {
   void time;
 }
 
-/* The gate itself: a bamboo hoop hung with lanterns, tethered to
- * two buoys so it has a reason to be in the sky, with bunting strung
- * along each rope. Taken rings stay in the world, dimmed to teal —
- * the pilot flew through them, they don't vanish — and the next one
- * carries a slow breath of warm air inside its mouth so the eye
- * finds it before the HUD has to say anything. */
-function drawRing(ctx, cam, L, ring, state, time) {
+/* The gate itself (v72): the same postal gate every other camera
+ * already shows — two braced timber masts, the red beam with its
+ * cream caps, bunting on the high rope, six crown lanterns flanking
+ * the envelope banner — finally built in this view too, where the
+ * label had said LANTERN GATE over a bamboo hoop tethered to buoys
+ * for several versions. Nothing here is terrain.js's painting
+ * shrunk or pasted: this is the one camera with honest perspective,
+ * so the carpentry lives in world metres and goes through project()
+ * point by point. The masts stand 68 m either side of the scored
+ * centre (just outside the old hoop's 62 m, so the guide label's
+ * station still clears the structure it names), the beam crosses
+ * 58 m over the centre, and the feet go all the way down to whatever
+ * terrainHeightAt() says is actually under them — reef and foam in
+ * the channel, a rock plinth where the leg crosses land. That makes
+ * some of these masts three hundred metres tall, because a gate
+ * centred at 1,260 ft is that tall; the trestle legs splayed along
+ * the gate's normal, the rungs between them and the guy rope out to
+ * its anchor are what let timber plausibly get there, and they're
+ * also what gives the structure depth when the pilot approaches it
+ * crooked. The opening stays open at the bottom — the side strands
+ * stop near the centre's height and nothing ever suggests a circle
+ * waiting to be closed. Scoring and labels never knew about any of
+ * this and still don't. */
+function drawGate(ctx, cam, L, ring, state, time) {
   const cz = ring.altFt * FT;
   const centre = project(cam, ring.x, ring.y, cz);
   if (!onScreen(cam, centre, 420) || centre.z > 3400) return;
-  const rx = -ring.ny, ry = ring.nx;      // the hoop's horizontal axis
-  const pt = (a, r = RING_R_M) => project(cam,
-    ring.x + rx * Math.cos(a) * r,
-    ring.y + ry * Math.cos(a) * r,
-    cz + Math.sin(a) * r);
-  const rim = [];
-  for (let i = 0; i <= 56; i++) {
-    const p = pt((i / 56) * TAU);
-    if (!p) return;
-    rim.push(p);
-  }
-  const a = state === 'taken' ? 0.38 : 1 - hazeT(centre.z) * 0.55;
+  const rx = -ring.ny, ry = ring.nx;      // the gate's horizontal axis
+  /* One solver for every point on the structure: metres across the
+   * gate, metres along its normal, metres of altitude. Ropes sag in
+   * z, the banner bellies along the normal, the beam sweeps up at
+   * its ends — all in the world, so a crooked approach foreshortens
+   * the gate exactly the way it used to flatten the hoop. */
+  const P = (cross, along, z) => project(cam,
+    ring.x + rx * cross + ring.nx * along,
+    ring.y + ry * cross + ring.ny * along, z);
+  const taken = state === 'taken';
+  const a = taken ? 0.5 : 1 - hazeT(centre.z) * 0.55;
   const s = centre.s;
+  const TOP = cz + GATE_TOP_M;
+  const tops = [-1, 1].map((side) => P(side * GATE_HALF_M, 0, TOP));
+  /* A gate whose heads are behind the near plane is a gate the
+   * pilot is inside of; the old hoop vanished at the same moment
+   * rather than smear half a structure across the glass. */
+  if (tops.some((p) => !p)) return;
+  const detail = s > 0.30;                // rungs, grain, fringe
+  const ink = (c, alpha = 1) => rgb(c, alpha * a);
+  const TIMBER = taken ? [62, 92, 96] : [74, 54, 46];
+  const TIMBER_D = taken ? [36, 58, 64] : [40, 30, 36];
+  const TIMBER_L = taken ? [120, 178, 172] : [255, 196, 140];
 
-  /* Tethers first, behind the hoop: from the lower quarters down
-   * and out to mooring buoys, sagging the way rope does. */
-  if (state !== 'taken') {
-    for (const side of [-1, 1]) {
-      const topA = side < 0 ? Math.PI * 1.22 : Math.PI * 1.78;
-      const top = pt(topA);
-      const bx = ring.x + rx * side * RING_R_M * 1.9 + ring.nx * 30;
-      const by = ring.y + ry * side * RING_R_M * 1.9 + ring.ny * 30;
-      const bot = project(cam, bx, by, 2);
-      if (!top || !bot) continue;
-      ctx.strokeStyle = `rgba(40,36,54,${0.55 * a})`;
-      ctx.lineWidth = clamp(1.1 * s, 0.6, 2.2);
-      ctx.beginPath(); ctx.moveTo(top.x, top.y);
-      ctx.quadraticCurveTo((top.x + bot.x) / 2 + side * 14 * s,
-        (top.y + bot.y) / 2, bot.x, bot.y);
-      ctx.stroke();
-      /* Bunting on the rope, and the buoy's own lantern at the foot. */
-      for (let i = 1; i < 8; i++) {
-        const t = i / 8;
-        const qx = lerp(top.x, bot.x, t) + Math.sin(t * Math.PI) * side * 7 * s;
-        const qy = lerp(top.y, bot.y, t) + Math.sin(t * Math.PI) * 4 * s;
-        const f = clamp(4.5 * s, 1, 7);
-        ctx.fillStyle = i % 2 ? `rgba(205,70,56,${0.9 * a})` : `rgba(247,220,170,${0.9 * a})`;
-        ctx.beginPath();
-        ctx.moveTo(qx - f * 0.6, qy); ctx.lineTo(qx + f * 0.6, qy);
-        ctx.lineTo(qx, qy + f * 1.3); ctx.closePath(); ctx.fill();
-      }
-      drawLantern(ctx, bot.x, bot.y - clamp(6 * s, 2, 10), clamp(4 * s, 1.2, 6),
-        side < 0, a);
-    }
-  }
-
-  /* The mouth: a breath of warm air inside the hoop, strongest on
-   * the next gate. It is what makes the ring read as a place to go
-   * rather than a circle to look at, especially from a leg away. */
-  if (state === 'next') {
-    const rPx = RING_R_M * s;
-    const g = ctx.createRadialGradient(centre.x, centre.y, 0,
-      centre.x, centre.y, rPx * 1.25);
-    const pulse = 0.8 + 0.2 * Math.sin(time * 2.1);
-    g.addColorStop(0, `rgba(255,224,170,${0.20 * pulse})`);
-    g.addColorStop(0.72, `rgba(255,198,122,${0.13 * pulse})`);
-    g.addColorStop(1, 'rgba(255,198,122,0)');
-    ctx.save();
-    ctx.beginPath();
-    rim.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
-    ctx.closePath(); ctx.clip();
-    ctx.fillStyle = g;
-    ctx.fillRect(centre.x - rPx * 1.3, centre.y - rPx * 1.3, rPx * 2.6, rPx * 2.6);
-    /* Sparks drifting up through the gate, the festival's own
-       weather. */
-    for (let i = 0; i < 14; i++) {
-      const t = ((time * 0.11 + hash2(i, ring.i, 71)) % 1);
-      const ang = hash2(i, ring.i, 72) * TAU;
-      const rr = Math.sqrt(hash2(i, ring.i, 73)) * 0.8;
-      const p = pt(ang, RING_R_M * rr);
-      if (p) {
-        glowDot(ctx, p.x, p.y + (0.5 - t) * rPx * 0.5,
-          clamp(1.8 * s, 0.7, 2.6), [255, 242, 204], [255, 200, 116],
-          Math.sin(t * Math.PI) * 0.9);
-      }
-    }
-    ctx.restore();
-  }
-
-  /* Bamboo over a warm glow, in three passes: dark body, gold face,
-   * and a cream edge where the lanterns light it. A second, smaller
-   * hoop hangs inside on
-   * short cords, because one circle is a logo and two is a thing
-   * somebody built. */
-  const hoop = (pts, widthM, style) => {
+  const line = (pts, widthPx, style) => {
+    if (pts.some((p) => !p)) return;
     ctx.strokeStyle = style;
-    ctx.lineWidth = clamp(widthM * s, 0.8, 13);
+    ctx.lineWidth = widthPx;
+    ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.beginPath();
     pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
     ctx.stroke();
   };
-  if (state === 'taken') {
-    hoop(rim, 3.4, `rgba(96,200,190,${a})`);
-    return;
-  }
-  hoop(rim, 7.5, `rgba(255,190,108,${0.30 * a})`);
-  hoop(rim, 4.6, `rgba(74,48,36,${a})`);
-  hoop(rim, 3.1, `rgba(214,158,84,${a})`);
-  hoop(rim, 1.3, `rgba(255,228,172,${a})`);
-  const inner = [];
-  for (let i = 0; i <= 48; i++) inner.push(pt((i / 48) * TAU, RING_R_M * 0.86));
-  if (inner.every(Boolean)) {
-    hoop(inner, 1.6, `rgba(120,82,50,${0.85 * a})`);
-    ctx.strokeStyle = `rgba(60,44,38,${0.7 * a})`;
-    ctx.lineWidth = clamp(0.8 * s, 0.5, 1.6);
-    for (let i = 0; i < 12; i++) {
-      const ang = (i / 12) * TAU + 0.13;
-      const o = pt(ang), n = pt(ang, RING_R_M * 0.86);
-      if (!o || !n) continue;
-      ctx.beginPath(); ctx.moveTo(o.x, o.y); ctx.lineTo(n.x, n.y); ctx.stroke();
+  /* A timber between two world points, tapered in segments because
+   * canvas lines can't taper and a 300 m mast of constant width
+   * reads as a pipe. Three passes — dark body, lit face, a thin
+   * edge where the low sun catches it — the same modelling the
+   * painted gates use, at whatever size the projection asks for. */
+  const timber = (from, to, w0, w1) => {
+    const n = detail ? 7 : 3;
+    const pts = [];
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      pts.push(project(cam, lerp(from.x, to.x, t), lerp(from.y, to.y, t),
+        lerp(from.z, to.z, t)));
+    }
+    if (pts.some((p) => !p)) return;
+    for (const [style, k, off] of [[ink(TIMBER_D), 1.35, 0],
+      [ink(TIMBER), 1, 0], [ink(TIMBER_L, taken ? 0.5 : 0.75), 0.30, 0.32]]) {
+      for (let i = 0; i < n; i++) {
+        const wdt = clamp(lerp(w0, w1, (i + 0.5) / n) * pts[i].s * k, 0.7, 16);
+        const dx = pts[i + 1].x - pts[i].x, dy = pts[i + 1].y - pts[i].y;
+        const len = Math.hypot(dx, dy) || 1;
+        const ox = (-dy / len) * wdt * off, oy = (dx / len) * wdt * off;
+        line([{ x: pts[i].x + ox, y: pts[i].y + oy },
+          { x: pts[i + 1].x + ox, y: pts[i + 1].y + oy }], wdt, style);
+      }
+    }
+  };
+  const W = (cross, along, z) => ({
+    x: ring.x + rx * cross + ring.nx * along,
+    y: ring.y + ry * cross + ring.ny * along, z,
+  });
+  /* A rope between two stations of the gate plane, sagging in the
+   * world. Returns its solver so bunting and paper hang from the
+   * rope that was actually drawn, not a second guess at it. */
+  const ropeSolver = (c0, z0, c1, z1, sag, along = 0) => (t) =>
+    P(lerp(c0, c1, t), along, lerp(z0, z1, t) - sag * 4 * t * (1 - t));
+  const drawRope = (at, widthM, alpha = 0.9) => {
+    const pts = [];
+    for (let i = 0; i <= 24; i++) pts.push(at(i / 24));
+    line(pts, clamp(widthM * s, 0.6, 3.4), `rgba(34,26,40,${alpha * a})`);
+    if (detail) {
+      line(pts.map((p) => p && { x: p.x, y: p.y - clamp(0.5 * s, 0.4, 1.4) }),
+        clamp(widthM * 0.45 * s, 0.5, 1.6), `rgba(255,216,160,${0.55 * a})`);
+    }
+  };
+
+  /* The mouth first, behind the carpentry: a breath of warm air
+   * between the masts that gives out well above the water, only on
+   * the next gate. It is what makes the opening read as a place to
+   * go from a leg away, and because its bottom is open and fading
+   * it never turns the gate back into a target. */
+  if (state === 'next') {
+    const pulse = 0.82 + 0.18 * Math.sin(time * 2.1);
+    for (let i = 0; i < 3; i++) {
+      const inset = i * 15;
+      const quad = [P(-GATE_HALF_M + inset * 0.4, 0, cz + 53 - i * 6),
+        P(GATE_HALF_M - inset * 0.4, 0, cz + 53 - i * 6),
+        P(GATE_HALF_M - inset, 0, cz - 58), P(-GATE_HALF_M + inset, 0, cz - 58)];
+      if (quad.some((p) => !p)) continue;
+      const g = ctx.createLinearGradient(0, Math.min(quad[0].y, quad[1].y),
+        0, Math.max(quad[2].y, quad[3].y));
+      /* Deep air first, warmth inside it: the painted gates'
+         indigo mouth is what lets paper read against a sunset,
+         and the chase sky is no darker than theirs. */
+      g.addColorStop(0, i ? `rgba(255,214,150,${0.10 * pulse})` : 'rgba(16,20,54,.16)');
+      g.addColorStop(0.55, i ? `rgba(255,198,122,${0.06 * pulse})` : 'rgba(18,24,60,.09)');
+      g.addColorStop(1, 'rgba(20,30,66,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      quad.forEach((p, j) => (j ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+      ctx.closePath(); ctx.fill();
+    }
+    /* Sparks drifting up through the opening, the festival's own
+       weather, kept under the banner where the lanterns light it. */
+    for (let i = 0; i < 14; i++) {
+      const t = ((time * 0.11 + hash2(i, ring.i, 71)) % 1);
+      const p = P((hash2(i, ring.i, 72) - 0.5) * 112,
+        (hash2(i, ring.i, 73) - 0.5) * 24, cz - 46 + t * 92);
+      if (p) {
+        glowDot(ctx, p.x, p.y, clamp(1.7 * s, 0.7, 2.6),
+          [255, 242, 204], [255, 200, 116], Math.sin(t * Math.PI) * 0.85);
+      }
     }
   }
 
-  /* The lanterns, far side first so the near ones overlap honestly.
-   * They swing a little on their cords, each on its own phase. */
-  const lanterns = [];
-  const count = 30;
-  for (let i = 0; i < count; i++) {
-    const ang = (i / count) * TAU;
-    const p = pt(ang, RING_R_M * 1.02);
-    if (p) lanterns.push({ p, ang, i });
+  /* One mast, far side drawn first so a crooked approach overlaps
+   * honestly: guy rope and anchor, reef or plinth, the two trestle
+   * legs with their rungs, then the main timber and its iron bands. */
+  const mastOrder = [...ring.feet].sort((m, n) => {
+    const pm = P(m.side * GATE_HALF_M, 0, TOP);
+    const pn = P(n.side * GATE_HALF_M, 0, TOP);
+    return (pn?.z || 0) - (pm?.z || 0);
+  });
+  for (const foot of mastOrder) {
+    const { side } = foot;
+    const cross = side * GATE_HALF_M;
+    const baseZ = groundZ(foot.main.g);
+    const head = W(cross, 0, TOP);
+    /* Guy rope out and down to its anchor, thin enough to be
+       weather rather than diagram, with the anchor's own lantern
+       where the old buoys used to carry one. */
+    if (!taken) {
+      const anch = { x: foot.anchor.x, y: foot.anchor.y, z: groundZ(foot.anchor.g) + 3 };
+      const from = W(cross, 0, cz + 34);
+      const pts = [];
+      for (let i = 0; i <= 16; i++) {
+        const t = i / 16;
+        pts.push(project(cam, lerp(from.x, anch.x, t), lerp(from.y, anch.y, t),
+          lerp(from.z, anch.z, t) - 9 * 4 * t * (1 - t)));
+      }
+      line(pts, clamp(0.9 * s, 0.5, 2), `rgba(40,36,54,${0.5 * a})`);
+      const ap = project(cam, anch.x, anch.y, anch.z);
+      if (ap && onScreen(cam, ap, 80)) {
+        ctx.fillStyle = `rgba(150,58,48,${0.9 * a})`;
+        ctx.beginPath();
+        ctx.ellipse(ap.x, ap.y, clamp(5 * ap.s, 1.4, 9), clamp(2.6 * ap.s, 0.8, 5),
+          0, 0, TAU);
+        ctx.fill();
+        drawLantern(ctx, ap.x, ap.y - clamp(6 * ap.s, 2, 10),
+          clamp(4 * ap.s, 1.2, 6), side < 0, a * 0.9);
+      }
+    }
+    /* The foot. In the channel it's a reef the village bolted the
+       mast to — foam collar projected on the real water plane, wet
+       rock, a dry top; on land the same rock sits as a plinth
+       without the foam. The rock itself is a billboard the way this
+       view's houses are, sized by the projection at its own depth. */
+    const fp = project(cam, foot.main.x, foot.main.y, baseZ);
+    if (fp && onScreen(cam, fp, 200)) {
+      if (foot.main.g <= 28) {
+        for (const [rM, alpha] of [[19, 0.5], [14.5, 0.75]]) {
+          const pts = [];
+          for (let i = 0; i <= 28; i++) {
+            const ang = (i / 28) * TAU;
+            const wob = 1 + (hash2(i, ring.i * 7 + side + 3, 131) - 0.5) * 0.22;
+            pts.push(project(cam, foot.main.x + Math.cos(ang) * rM * wob,
+              foot.main.y + Math.sin(ang) * rM * wob, 1.2));
+          }
+          line(pts, clamp(1.6 * fp.s, 0.7, 3.4), `rgba(238,226,204,${alpha * a})`);
+        }
+      }
+      const rw = clamp(15 * fp.s, 2, 44), rh = clamp(8.5 * fp.s, 1.4, 26);
+      const seed = ring.i * 13 + (side < 0 ? 137 : 149);
+      ctx.fillStyle = ink(taken ? [44, 68, 74] : [46, 42, 74]);
+      ctx.beginPath();
+      ctx.moveTo(fp.x - rw, fp.y + rh * 0.24);
+      for (let i = 0; i <= 6; i++) {
+        const t = i / 6;
+        ctx.lineTo(fp.x + (t - 0.5) * rw * 2,
+          fp.y + rh * 0.24 - Math.sin(t * Math.PI) * rh
+            * (0.78 + hash2(i, seed, 7) * 0.44));
+      }
+      ctx.lineTo(fp.x + rw, fp.y + rh * 0.24);
+      ctx.closePath(); ctx.fill();
+      if (detail) {
+        ctx.fillStyle = ink(taken ? [70, 110, 110] : [255, 178, 122], 0.38);
+        ctx.beginPath();
+        ctx.ellipse(fp.x + rw * 0.36, fp.y - rh * 0.42, rw * 0.34, rh * 0.26,
+          -0.3, 0, TAU);
+        ctx.fill();
+        ctx.strokeStyle = ink(TIMBER_D, 0.8);
+        ctx.lineWidth = clamp(0.8 * fp.s, 0.6, 2);
+        for (const k of [-0.45, 0.05, 0.5]) {
+          ctx.beginPath();
+          ctx.moveTo(fp.x + k * rw, fp.y - rh * (0.86 - Math.abs(k) * 0.5));
+          ctx.lineTo(fp.x + (k + 0.14) * rw, fp.y + rh * 0.18);
+          ctx.stroke();
+        }
+      }
+    }
+    /* Trestle legs along the normal, joining the main timber well
+       below the head, with rungs through the mast and a diagonal
+       between each pair. From dead ahead they nearly hide behind
+       the mast, the way real ones would; from the quarter they're
+       the whole reason the gate isn't a sticker. */
+    const joinZ = baseZ + (TOP - baseZ) * 0.72;
+    const legAt = foot.legs.map((leg) => (t) => ({
+      x: lerp(leg.x, head.x, t * 0.72), y: lerp(leg.y, head.y, t * 0.72),
+      z: lerp(groundZ(leg.g), joinZ, t),
+    }));
+    if (detail) {
+      const rungs = [0.16, 0.38, 0.60, 0.82];
+      for (const t of rungs) {
+        const pts = legAt.map((at) => { const q = at(t); return project(cam, q.x, q.y, q.z); });
+        line(pts, clamp(1.5 * s, 0.6, 3.6), ink(TIMBER_D, 0.92));
+      }
+      for (let i = 0; i < rungs.length - 1; i++) {
+        const q0 = legAt[i % 2](rungs[i]), q1 = legAt[(i + 1) % 2](rungs[i + 1]);
+        line([project(cam, q0.x, q0.y, q0.z), project(cam, q1.x, q1.y, q1.z)],
+          clamp(1.1 * s, 0.5, 2.6), ink(TIMBER_D, 0.75));
+      }
+    }
+    for (const at of legAt) timber(at(0), at(1), 3.8, 2.3);
+    timber({ x: foot.main.x, y: foot.main.y, z: baseZ - 2 }, head, 6.6, 4.0);
+    /* Iron bands where the village lashed the ropes on, and a
+       keeper's lantern partway down each mast so the long timber
+       has a scale the eye can climb. */
+    if (detail) {
+      for (const t of [0.30, 0.58, 0.86, 0.985]) {
+        const p = P(cross, 0, lerp(baseZ, TOP, t));
+        if (!p) continue;
+        const bw = clamp(6.4 * p.s, 1.6, 15);
+        ctx.fillStyle = ink(taken ? [30, 50, 56] : [24, 19, 36], 0.95);
+        ctx.fillRect(p.x - bw / 2, p.y - clamp(1.6 * p.s, 0.8, 4) / 2,
+          bw, clamp(1.6 * p.s, 0.8, 4));
+      }
+    }
+    if (!taken && s > 0.22) {
+      for (const t of [0.42, 0.68]) {
+        const p = P(cross - side * 5, 4, lerp(baseZ, TOP, t));
+        if (p) drawLantern(ctx, p.x, p.y, clamp(4.6 * p.s, 1.2, 8),
+          t > 0.5, a * 0.85);
+      }
+    }
   }
-  lanterns.sort((m, n) => n.p.z - m.p.z);
-  for (const { p, ang, i } of lanterns) {
-    const swing = Math.sin(time * 1.3 + i * 1.7) * 2.4 * s;
-    const hang = clamp(7 * s, 1.5, 12);
-    ctx.strokeStyle = `rgba(50,38,34,${0.8 * a})`;
-    ctx.lineWidth = clamp(0.8 * s, 0.5, 1.8);
-    ctx.beginPath(); ctx.moveTo(p.x, p.y);
-    ctx.lineTo(p.x + swing, p.y + hang * 0.55); ctx.stroke();
-    drawLantern(ctx, p.x + swing, p.y + hang, clamp(6.4 * p.s, 1.4, 13),
-      i % 2 === 0, a * (state === 'next' ? 1 : 0.82));
-    void ang;
+
+  /* The beam: one red timber across the heads, overhanging both
+     masts, ends swept up in the world and capped in cream. Still
+     the one saturated horizontal in the sky, which is what says
+     "gate" before any lantern does — muted to teal-grey once the
+     pilot has taken it, because a taken gate stays in the world
+     without still advertising itself. */
+  const beamAt = (t) => P(lerp(-GATE_HALF_M - 19, GATE_HALF_M + 19, t), 0,
+    cz + 58 - Math.sin(t * Math.PI) * 2.6
+      + Math.pow(Math.abs(t - 0.5) * 2, 3) * 4.5);
+  const beamPts = [];
+  for (let i = 0; i <= 28; i++) beamPts.push(beamAt(i / 28));
+  if (beamPts.every(Boolean)) {
+    const thick = clamp(6.2 * s, 1.6, 17);
+    const passes = taken
+      ? [[ink([26, 44, 50]), thick + clamp(1.6 * s, 0.8, 4), clamp(1 * s, 0.5, 2.6)],
+        [ink([58, 104, 104]), thick, 0],
+        [ink([140, 196, 188], 0.8), Math.max(0.8, thick * 0.18), -thick * 0.40]]
+      : [[ink([26, 18, 40], 0.97), thick + clamp(1.6 * s, 0.8, 4), clamp(1 * s, 0.5, 2.6)],
+        [ink([94, 31, 40]), thick, thick * 0.14],
+        [ink([168, 50, 42]), thick * 0.82, -thick * 0.06],
+        [ink([201, 74, 52]), thick * 0.46, -thick * 0.24],
+        [ink([255, 214, 156], 0.95), Math.max(0.8, thick * 0.15), -thick * 0.44]];
+    for (const [style, wd, dy] of passes) {
+      ctx.strokeStyle = style; ctx.lineWidth = wd; ctx.lineCap = 'butt';
+      ctx.beginPath();
+      beamPts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y + dy) : ctx.moveTo(p.x, p.y + dy)));
+      ctx.stroke();
+    }
+    ctx.lineCap = 'round';
+    if (detail && !taken) {
+      /* Plank seams where the beam was scarfed from shorter timbers. */
+      ctx.strokeStyle = ink([56, 16, 24], 0.8);
+      ctx.lineWidth = clamp(0.9 * s, 0.7, 2.4);
+      for (const t of [0.30, 0.55, 0.79]) {
+        const p = beamAt(t);
+        ctx.beginPath();
+        ctx.moveTo(p.x - thick * 0.10, p.y - thick * 0.42);
+        ctx.lineTo(p.x + thick * 0.10, p.y + thick * 0.42);
+        ctx.stroke();
+      }
+    }
+    for (const t of [0, 1]) {
+      const p = beamAt(t), q = beamAt(t ? 0.96 : 0.04);
+      const ang = Math.atan2(p.y - q.y, p.x - q.x);
+      ctx.fillStyle = ink(taken ? [150, 186, 180] : [233, 211, 164]);
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, thick * 0.24, thick * 0.60, ang, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = ink([46, 20, 28], 0.95);
+      ctx.lineWidth = clamp(0.8 * s, 0.7, 2.2);
+      ctx.stroke();
+      if (detail) {
+        ctx.strokeStyle = ink([150, 104, 66], 0.7);
+        for (const k of [0.45, 0.75]) {
+          ctx.beginPath();
+          ctx.ellipse(p.x, p.y, thick * 0.24 * k, thick * 0.60 * k, ang, 0, TAU);
+          ctx.stroke();
+        }
+      }
+    }
+    /* Iron straps over the heads, so beam and mast are joined by
+       something visible rather than merely touching. */
+    for (const side of [-1, 1]) {
+      const p = P(side * GATE_HALF_M, 0, cz + 57);
+      if (!p) continue;
+      const bw = clamp(8 * p.s, 2, 18), bh = clamp(10 * p.s, 2.4, 22);
+      ctx.fillStyle = ink(taken ? [30, 50, 56] : [36, 28, 44], 0.97);
+      ctx.fillRect(p.x - bw / 2, p.y - bh / 2, bw, bh);
+      if (detail && !taken) {
+        ctx.fillStyle = ink([255, 202, 138], 0.95);
+        for (const dy of [-0.28, 0.28]) {
+          for (const dx of [-0.24, 0.24]) {
+            ctx.beginPath();
+            ctx.arc(p.x + bw * dx, p.y + bh * dy, Math.max(0.8, bw * 0.09), 0, TAU);
+            ctx.fill();
+          }
+        }
+      }
+    }
   }
-  /* A crest at the top: the big red lantern with the festival's
-   * gold tassels, so the gate has a crown and the pilot has a
-   * top to judge the pass by. */
-  const top = pt(Math.PI / 2, RING_R_M * 1.04);
-  if (top && state === 'next') {
-    drawLantern(ctx, top.x, top.y - clamp(8 * s, 3, 16),
-      clamp(10.5 * s, 2.4, 20), true, a);
+
+  /* Two ropes between the heads, a little behind the beam's plane
+     the way the painted gates hang them. The high one carries the
+     festival bunting; the low one carries the paper, and the
+     banner hangs at its crown where the sag puts it. */
+  const high = ropeSolver(-GATE_HALF_M, TOP - 2, GATE_HALF_M, TOP - 2, 3.6, -3);
+  const low = ropeSolver(-GATE_HALF_M + 3, TOP - 7, GATE_HALF_M - 3, TOP - 7, 5.2, -3);
+  drawRope(high, 0.9, 0.8);
+  if (s > 0.16) {
+    const flagCols = taken
+      ? ['#4d6f6e', '#5d7d78', '#6b7a6a', '#546a72']
+      : ['#c95f4c', '#2fae9f', '#e8bd63', '#a34e6e', '#6883c4', '#e88a5a'];
+    const count = detail ? 13 : 9;
+    for (let i = 0; i < count; i++) {
+      const t = 0.04 + (i / count) * 0.92;
+      const p = high(t), q = high(t + 0.045);
+      if (!p || !q) continue;
+      /* The pennant's tip is a world point below the rope, fluttered
+         along the normal — cloth in the same wind as the paper, not
+         a triangle glued to the glass. */
+      const fs = 6.4 * (0.85 + hash2(i, 59 + ring.i, 3) * 0.3);
+      const tip = P(lerp(-GATE_HALF_M, GATE_HALF_M, t + 0.022),
+        -3 + Math.sin(time * 4.2 + i * 1.8) * 1.8,
+        TOP - 2 - 3.6 * 4 * t * (1 - t) - fs);
+      if (!tip) continue;
+      ctx.save();
+      ctx.globalAlpha = a * 0.94;
+      ctx.fillStyle = flagCols[i % flagCols.length];
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.lineTo(tip.x, tip.y);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(10,16,36,.30)';
+      ctx.beginPath();
+      ctx.moveTo((p.x + q.x) / 2, (p.y + q.y) / 2);
+      ctx.lineTo(q.x, q.y); ctx.lineTo(tip.x, tip.y);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+    }
   }
+  drawRope(low, 1.1);
+
+  /* A lit strand inside each mast, stopping near the centre's
+     height the way the near gates' do. Four lamps a side, each on
+     its own cord off a rope that bows into the opening. */
+  for (const side of [-1, 1]) {
+    const strandAt = (t) => P(side * (GATE_HALF_M - 10 - Math.sin(t * Math.PI) * 7),
+      -3, lerp(TOP - 6, cz - 12, t));
+    const pts = [];
+    for (let i = 0; i <= 14; i++) pts.push(strandAt(i / 14));
+    line(pts, clamp(0.8 * s, 0.5, 2.2), `rgba(34,26,40,${0.85 * a})`);
+    for (let i = 0; i < 4; i++) {
+      const t = 0.14 + i * 0.27;
+      const p = strandAt(t);
+      if (!p) continue;
+      const sway = Math.sin(time * 1.3 + ring.i * 7 + side * 3 + i * 1.9)
+        * clamp(2.2 * s, 0.6, 4) * (0.4 + t);
+      if (taken) {
+        glowDot(ctx, p.x + sway, p.y + clamp(4 * s, 1, 7),
+          clamp(2.4 * p.s, 0.8, 4), [170, 226, 216], [96, 180, 172], 0.55);
+      } else {
+        drawLantern(ctx, p.x + sway, p.y + clamp(5 * s, 1.4, 9),
+          clamp(5.6 * p.s, 1.3, 11), (i + (side < 0 ? 1 : 0)) % 2 === 0,
+          a * (state === 'next' ? 1 : 0.85));
+      }
+    }
+  }
+
+  /* The crown: six big lanterns flanking the banner — the painted
+   * gates' count, because every camera has to agree about how many
+   * lamps the village hung — on short strings so the sway has
+   * somewhere to come from. */
+  for (const [i, t] of [0.070, 0.175, 0.275, 0.725, 0.825, 0.930].entries()) {
+    const p = low(t);
+    if (!p) continue;
+    const r = clamp(6.8 * p.s * (0.95 + hash2(i, 61 + ring.i, 3) * 0.12), 1.5, 15);
+    const drop = clamp(3 * s, 1, 7) + r * 0.95;
+    const sway = Math.sin(time * 1.5 + t * 17) * clamp(2.4 * s, 0.6, 5);
+    line([p, { x: p.x + sway, y: p.y + drop - r * 1.05 }],
+      clamp(0.8 * s, 0.5, 2.2), `rgba(30,22,30,${0.95 * a})`);
+    if (taken) {
+      glowDot(ctx, p.x + sway, p.y + drop, r * 0.55,
+        [170, 226, 216], [96, 180, 172], 0.6);
+    } else {
+      drawLantern(ctx, p.x + sway, p.y + drop, r, i === 4,
+        a * (state === 'next' ? 1 : 0.88));
+    }
+  }
+
+  /* The postal banner at the crown: red cloth, a cream envelope,
+   * gold fringe. Its corners and folds are world points bellied
+   * along the normal, so it foreshortens with the gate instead of
+   * staying a rectangle the camera can't explain. */
+  {
+    const belly = 3.2 + Math.sin(time * 2.2) * 1.4;
+    const clothAt = (t, v) => {
+      const cross = lerp(-20, 20, t);
+      const ropeT = (cross + GATE_HALF_M - 3) / (2 * (GATE_HALF_M - 3));
+      const topZ = TOP - 7 - 5.2 * 4 * ropeT * (1 - ropeT);
+      return P(cross, -3 + Math.sin(t * Math.PI) * belly * (0.25 + v * 0.75),
+        topZ - v * 17.5 + Math.sin(t * Math.PI) * v * 1.6);
+    };
+    const grid = [];
+    for (let i = 0; i <= 10; i++) grid.push([clothAt(i / 10, 0), clothAt(i / 10, 1)]);
+    if (grid.flat().every(Boolean)) {
+      const path = (dy = 0) => {
+        ctx.beginPath();
+        grid.forEach(([p], i) => (i ? ctx.lineTo(p.x, p.y + dy) : ctx.moveTo(p.x, p.y + dy)));
+        [...grid].reverse().forEach(([, p]) => ctx.lineTo(p.x, p.y + dy));
+        ctx.closePath();
+      };
+      ctx.fillStyle = `rgba(20,14,40,${0.42 * a})`;   // its shade on the sky
+      path(clamp(2.4 * s, 1, 6)); ctx.fill();
+      const g = ctx.createLinearGradient(grid[0][0].x, grid[0][0].y,
+        grid[10][1].x, grid[10][1].y);
+      if (taken) {
+        g.addColorStop(0, ink([52, 84, 88])); g.addColorStop(1, ink([72, 112, 110]));
+      } else {
+        g.addColorStop(0, '#7e2230'); g.addColorStop(0.5, '#b23a2e');
+        g.addColorStop(1, '#d05438');
+      }
+      ctx.save();
+      ctx.globalAlpha = taken ? 1 : a;
+      ctx.fillStyle = g;
+      path(); ctx.fill();
+      ctx.strokeStyle = 'rgba(46,16,24,.95)';
+      ctx.lineWidth = clamp(0.9 * s, 0.7, 2.6);
+      ctx.stroke();
+      if (detail) {                                   // fold shading
+        for (let i = 1; i < 10; i += 2) {
+          ctx.fillStyle = 'rgba(30,10,24,.20)';
+          ctx.beginPath();
+          ctx.moveTo(grid[i][0].x, grid[i][0].y);
+          ctx.lineTo(grid[i + 1][0].x, grid[i + 1][0].y);
+          ctx.lineTo(grid[i + 1][1].x, grid[i + 1][1].y);
+          ctx.lineTo(grid[i][1].x, grid[i][1].y);
+          ctx.closePath(); ctx.fill();
+        }
+      }
+      ctx.restore();
+      /* The envelope, its flap and the wax seal, all solved on the
+         cloth so they ride the same belly. */
+      const env = [clothAt(0.24, 0.24), clothAt(0.76, 0.24),
+        clothAt(0.76, 0.70), clothAt(0.24, 0.70)];
+      if (env.every(Boolean) && s > 0.14) {
+        ctx.fillStyle = ink(taken ? [168, 198, 192] : [239, 224, 188], 0.97);
+        ctx.beginPath();
+        env.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
+        ctx.closePath(); ctx.fill();
+        const seal = clothAt(0.5, 0.52);
+        ctx.strokeStyle = ink([110, 58, 44], 0.92);
+        ctx.lineWidth = clamp(0.8 * s, 0.7, 2.2);
+        ctx.beginPath();
+        ctx.moveTo(env[0].x, env[0].y); ctx.lineTo(seal.x, seal.y);
+        ctx.lineTo(env[1].x, env[1].y);
+        ctx.moveTo(env[3].x, env[3].y); ctx.lineTo(seal.x, seal.y);
+        ctx.lineTo(env[2].x, env[2].y);
+        ctx.stroke();
+        ctx.fillStyle = ink(taken ? [70, 120, 116] : [184, 58, 48]);
+        ctx.beginPath();
+        ctx.arc(seal.x, seal.y, clamp(2.2 * s, 1.1, 5.5), 0, TAU);
+        ctx.fill();
+      }
+      if (detail && !taken) {                          // gold fringe
+        ctx.strokeStyle = ink([226, 188, 110], 0.9);
+        ctx.lineWidth = clamp(0.8 * s, 0.7, 2.2);
+        for (let i = 0; i <= 10; i++) {
+          const p = grid[i][1];
+          ctx.beginPath(); ctx.moveTo(p.x, p.y);
+          ctx.lineTo(p.x + Math.sin(time * 3.4 + i) * clamp(1.2 * s, 0.5, 3),
+            p.y + clamp(4.4 * s, 1.6, 9));
+          ctx.stroke();
+        }
+      }
+    }
+  }
+
+  /* Red beacons on the finials finish the silhouette, and give the
+   * pilot a top to judge the pass by from a long way out. */
+  if (!taken) {
+    for (const side of [-1, 1]) {
+      const p = P(side * GATE_HALF_M, 0, TOP + 3);
+      const q = P(side * GATE_HALF_M, 0, TOP + 9);
+      if (!p || !q) continue;
+      line([p, q], clamp(1.2 * s, 0.7, 3), `rgba(34,26,40,${0.95 * a})`);
+      drawLantern(ctx, q.x, q.y - clamp(3 * s, 1, 6),
+        clamp(6 * q.s, 1.5, 12), true, a);
+    }
+  }
+  void L;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2321,7 +2764,7 @@ const distText = (m) => (m < 1000
  * warning pill is physics.js's own list. */
 function repeatsThisView(message, nav) {
   if (nav && message.startsWith(nav.name.toUpperCase())) return true;
-  return ['LANTERN RING', 'RELEASE NOW', 'STEADY', 'CRATE AWAY']
+  return ['LANTERN GATE', 'LANTERN RING', 'RELEASE NOW', 'STEADY', 'CRATE AWAY']
     .some((k) => message.startsWith(k));
 }
 
@@ -2378,7 +2821,7 @@ function drawChaseHUD(ctx, cam, game) {
     const dh = Math.round(ringNav.altitudeErrorFt || 0);
     headline = {
       dot: '#ffce7a',
-      s: `RING ${distText(ringNav.distanceM).replace(' ', '')}${Math.abs(dh) > 25
+      s: `GATE ${distText(ringNav.distanceM).replace(' ', '')}${Math.abs(dh) > 25
         ? `  ${dh > 0 ? '↑' : '↓'}${Math.abs(dh)}FT` : '  LEVEL'}`,
     };
   } else if (physics?.parcel?.status === 'falling') {
@@ -2423,6 +2866,14 @@ function drawChaseHUD(ctx, cam, game) {
     glass(ctx, w / 2 - bw / 2, 62 * u, bw, 30 * u, 15 * u);
     text(ctx, game.message, w / 2, 78 * u, 13 * u, '#ffe3a0', 'center');
   }
+
+  /* The radio, under whatever this view already put in the centre.
+   * Behind the wing is where a pilot flies the drop and the final
+   * by eye, so the village confirming a crate and the tower
+   * clearing runway 01 have to reach this seat too — same strip,
+   * same queue, last in line like everywhere else. */
+  drawRadioStrip(ctx, w, plane.radio,
+    (warn || (game.message && !repeatsThisView(game.message, nav)) ? 102 : 62) * u);
 
   /* Speed, bottom left. The bar carries the stall and the redline
    * from the same AIRCRAFT table the physics flies, so the quiet
@@ -2488,7 +2939,7 @@ export function drawChase(ctx, w, h, game) {
   const { plane, mission, physics, time } = game;
   const route = mission.route;
   const L = LIGHTS[route.id] || LIGHTS.aurora;
-  const cam = makeCamera(w, h, plane);
+  const cam = makeCamera(w, h, plane, time);
   const world = routeWorld(route);
   const sunA = rad(L.sunBearing);
   const sunH = [Math.sin(sunA), -Math.cos(sunA)];
@@ -2583,7 +3034,7 @@ export function drawChase(ctx, w, h, game) {
     .filter((e) => e.p)
     .sort((a, b) => b.p.z - a.p.z);
   for (const { ring } of ringDraws) {
-    drawRing(ctx, cam, L, ring,
+    drawGate(ctx, cam, L, ring,
       physics?.ringsTaken?.[ring.i] ? 'taken'
         : ring.i === nextRing ? 'next' : 'later', time);
   }
